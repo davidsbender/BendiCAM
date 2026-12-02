@@ -25,48 +25,53 @@
 
 ---
 
-### 2. The Two-Part Solution
+### 2. Architecture & The Two-Part Solution
 
-#### Part A: High-Speed Boundary Linking (Zero Retracts)
-- When adjacent zig-zag passes end against an obstacle boundary, do not break the chain and retract to Safe Z.
-- Instead, link the two endpoints by **gliding along the boundary contour** (`requiredCoverage.holeBoundaries` or `outerBoundaries`) inside `allowedEnvelope`.
-- Keeps the tool down at floor depth, merging fragmented chains into continuous machining loops, eliminating plunge dwell marks, and dramatically reducing cycle time.
+#### The Boss Perimeter Pass is Planned Separately (`bossToolpaths`)
+- Every boss/island already has a dedicated **Wall Contour / Perimeter Milling Pass** planned as an independent machining step (`bossToolpaths`):
+  - Runs at distance $R = 0.5 D$ from the island outline at stepdowns and full floor depth.
+  - The cutter inner edge touches the island wall ($0.0\text{ mm}$), finish-machining the vertical wall perimeter.
+  - The cutter outer cutting edge reaches **$1.0 D$** ($100\%$) away from the wall into the pocket floor area.
 
-#### Part B: Outer Perimeter Loop on `requiredCoverage` (Zero Cusps at Any Stepover)
-- To guarantee $0.000\text{ mm}$ cusps when $S + M > 100\%$, run a dedicated **Floor Perimeter Loop** directly on `requiredCoverage.holeBoundaries` at floor depth.
-- **Clarification: Relationship between the Two Runs Around an Island:**
-  1. **Envisioned Outline Milling (`bossToolpaths`):**
-     - Runs at distance $0.5 D$ ($1.0\text{ mm}$ for $D = 2.0\text{ mm}$) from the boss wall.
-     - Cutter inner edge touches the wall ($0.0\text{ mm}$), outer edge reaches $1.0 D$ ($2.0\text{ mm}$).
-     - Dedicated finish pass at stepdown/final depth for wall precision.
-  2. **Floor Perimeter Loop (`requiredCoverage.holeBoundaries`):**
-     - A **second run around the island at floor depth, further outside**.
-     - Runs at distance $D - \text{overcut}$ ($1.4\text{ mm}$ for $30\%$ overcut).
-     - Cutter inner edge is at $0.4\text{ mm}$ (safely in open air, never touching or gouging the finished wall), outer edge reaches $2.4\text{ mm}$.
-     - Wipes across all jagged zig-zag ends and permanently seals the "wrong-side" gaps along curves and angles.
+#### The Dual-Zone Freedom Band (Radial Overlap)
+- Floor clearing infill operates on `requiredCoverage.holeBoundaries`, which is offset outward from the island wall by $M = D - \text{overcut}$ (e.g. $1.4\text{ mm}$ for $D = 2.0\text{ mm}$ and $30\%$ overcut).
+- The cutter inner edge during floor clearing reaches distance:
+  $$M - 0.5 D = 0.5 D - \text{overcut} = 0.4\text{ mm}$$
+- Because the separately planned boss contour pass sweeps from $0.0\text{ mm}$ to $1.0 D$ ($2.0\text{ mm}$), and floor clearing reaches inward to $0.4\text{ mm}$, there is a **$0.6\text{ mm}$ radial overlap / freedom band**:
+  - The floor clearing cutter can freely maneuver inside this band.
+  - It is **physically separated from the island outline** by $0.4\text{ mm}$ of open space, making it impossible to gouge the finished wall.
 
-#### Alternative Part B: Localized Boundary Spurs on the "Wrong Side" (Faster / Shorter Path)
-*(To be evaluated and discussed during implementation as an optimization over a full perimeter loop)*
-- **Concept:** Instead of a full $360^\circ$ outer perimeter loop around the island, emit out-and-back **boundary linking spurs** strictly on the "wrong side" where links are skipped.
-- **Selective Activation:**
-  - On straight walls perpendicular to zig-zag passes ($\theta \approx 90^\circ$), or where $S + M \le 100\%$, cusps do not form naturally. Zero spurs are emitted there.
-  - Spurs are only triggered locally where the angle between the pass and boundary is shallow (or along curved fillets) and $S + M > 100\%$.
-- **Execution:**
-  - Upon reaching the boss boundary on the unlinked side, the cutter steps outward along the `requiredCoverage` boundary curve towards the previous pass to evacuate the scallop apex, then retraces its path through empty air back to the pass endpoint before continuing down the zig-zag.
-  - Matches BendiCAM's existing out-and-back corner spur architecture (`PathPrimitive::hasEndSpur`).
-- **Speed Advantage:** Eliminates redundant air cutting along already-cleared straight wall segments, yielding a significantly shorter total path length and faster overall machining cycle time.
+---
+
+#### Part A: High-Speed Boundary Linking along Islands (Zero Retracts)
+- When adjacent zig-zag passes end against an obstacle boundary on the "linked side", do not break the chain and retract to Safe Z.
+- Instead, link the two endpoints by **gliding along the boundary contour** (`requiredCoverage.holeBoundaries`) inside the freedom band.
+- Keeps the tool down at floor depth, merging fragmented chains into continuous machining loops and eliminating plunge dwell marks.
+
+#### Part B: Localized Boundary Spurs on the "Wrong Side" (Zero Cusps, No Second Perimeter Loop)
+- **Why No Second Perimeter Loop is Needed:**
+  - The perimeter pass around the boss wall is **planned separately** as the dedicated boss contour milling step (`bossToolpaths`).
+  - Running a second perimeter loop in floor clearing would be completely redundant, cutting empty air over $>90\%$ of the island perimeter.
+- **Handling the "Wrong Side" Scallop:**
+  - In standard zig-zag rastering, every second link occurs on the far pocket boundary. On this unlinked side, the cutter does not travel along the island boundary.
+  - On straight walls perpendicular to passes ($\theta \approx 90^\circ$), the radial overlap ($100\% - M$) exceeds the scallop depth ($S + M \le 100\%$). The separately planned boss contour pass and floor passes already seamlessly overlap. **Zero spurs are emitted.**
+  - Where the boundary curves (fillet arcs) or slopes at a shallow angle ($S + M > 100\%$), an uncut scallop apex forms between passes outside the reach of the boss contour pass.
+- **Execution via Boundary Spurs:**
+  - Upon reaching the island boundary on the unlinked side, the cutter executes a localized out-and-back spur along the `requiredCoverage` boundary curve towards the previous pass to evacuate the scallop apex.
+  - The cutter retraces its path through empty air back to the pass endpoint before continuing down the zig-zag pass.
+  - Preserves underlying primitive geometry: spurs along curved fillets follow the circular arc (`ARC`), avoiding straight-line chord deviation into the island.
+  - Delivers $0.000\text{ mm}$ cusps everywhere without running any redundant full perimeter loops.
 
 ---
 
 ### 3. Implementation Steps in `src/MachiningPaths.cpp`
-1. **Perimeter Loop Integration:**
-   - In `generateFloorClearingToolpaths`, append closed loops from `zones.requiredCoverage.holeBoundaries` (and `outerBoundaries`) to the floor clearing toolpath.
-   - Eliminates all cusps regardless of high stepover or large boss margins.
-2. **Boundary-Tracing Linker:**
-   - In `generateFloorClearingToolpaths`, when `dLink > 2.5 * actualStep` and both points lie on a common boundary loop, trace the boundary primitive(s) between them instead of falling back to a retract/plunge chain break.
+1. **Boundary-Tracing Linker (Part A):**
+   - In `generateFloorClearingToolpaths`, when `dLink > 2.5 * actualStep` and both points lie on a common boundary loop, trace the boundary primitive(s) between them inside the freedom band instead of falling back to a retract/plunge chain break.
+2. **Localized Boundary Spurs (Part B):**
+   - In `generateFloorClearingToolpaths`, on the unlinked side along island boundaries where $S + M > 100\%$ or along curved/angled segments, emit out-and-back boundary spurs along `requiredCoverage.holeBoundaries` towards the previous pass to evacuate the scallop apex.
 3. **Verification:**
    - Verify infill chain count on Level 2 drops from 19 disconnected chains to continuous loops.
-   - Verify uncut floor points drop to 0 across all stepover values ($50\% - 95\%$) and boss margins.
+   - Verify uncut floor points drop to 0 across all stepover values ($50\% - 95\%$) and boss margins without requiring a redundant second perimeter loop.
 
 ---
 
