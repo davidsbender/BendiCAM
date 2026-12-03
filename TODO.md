@@ -67,8 +67,12 @@
 ### 3. Implementation Steps in `src/MachiningPaths.cpp`
 1. **Boundary-Tracing Linker (Part A) - RESOLVED:**
    - Implemented 3-Tier linker in `generateFloorClearingToolpaths`: Tier A (safe straight line), Tier B (exact analytical boundary glide along circular `ARC` or `LINE` on obstacle/outer loops), and Tier C (clean chain break and safe Z air-jump between branches).
-2. **Localized Boundary Spurs (Part B):**
-   - In `generateFloorClearingToolpaths`, on the unlinked side along island boundaries where $S + M > 100\%$ or along curved/angled segments, emit out-and-back boundary spurs along `requiredCoverage.holeBoundaries` towards the previous pass to evacuate the scallop apex.
+2. **Localized Boundary Spurs (Part B) - RESOLVED:**
+   - Implemented minimal one-sided boundary spurs in `generateFloorClearingToolpaths`:
+     - $O(1)$ topological adjacency via circular anchor parameterization ($u \in [0, L_{\text{loop}})$) and neighbor lookup on all envelope loops.
+     - Exact projection snaps to underlying primitives (radial for `ARC`, orthogonal for `LINE`).
+     - Minimal advance distance $L_{\text{spur}} = L - S$ with zero-length guard and vertex snapping.
+     - Strict one-sided emission (`gapSpurred` tracking) and reverse retrace (`outRetrace`) down at floor depth (zero Z retracts).
 3. **Verification:**
    - Verify infill chain count on Level 2 drops from 19 disconnected chains to continuous loops.
    - Verify uncut floor points drop to 0 across all stepover values ($50\% - 95\%$) and boss margins without requiring a redundant second perimeter loop.

@@ -103,3 +103,13 @@ material.cutZoneOuter = offset(material.toolPath, toolRadius, outwards)
 allowedEnvelope.outer = offset(material.outline, (overcutPercent / 100) * toolDiameter + toolRadius, outwards)
 allowedEnvelope.holes = offset(island.outline, (bossAvoidancePercent / 100) * toolDiameter, outwards)
 allowedEnvelope = offset(material.outline, (overcutPercent / 100) * toolDiameter + toolRadius, outwards) - sum(offset(island.outline, (bossAvoidancePercent / 100) * toolDiameter, outwards))
+
+
+
+
+******==  ******
+*    *    *    *
+*    *    *    *
+*    *    *    *
+*    *    *    *
+*    ******    *

@@ -633,6 +633,186 @@ static bool tryCreateLinkLocal(
     return false;
 }
 
+enum class EnvelopeLoopType {
+    OUTER,
+    HOLE
+};
+
+struct LoopAnchor {
+    EnvelopeLoopType loopType;
+    int loopIdx;             // Index of loop within outerLoops or holeLoops
+    int segId;               // Which ClearingCutSegment generated this endpoint
+    bool isExit;             // true if seg.worldEnd / exit point, false if seg.worldStart / entry point
+    int passIdx;             // Scanline pass index
+    double u;                // Cumulative arc length parameter on loop [0, L_loop)
+    DxfPoint projPt;         // Exact analytical projection onto the primitive
+    int primIdx;             // Primitive index containing projPt
+};
+
+struct LoopAnchorList {
+    EnvelopeLoopType loopType;
+    int loopIdx;
+    double totalPerimeter;
+    std::vector<double> primStartU;  // Cumulative distance at start of each primitive
+    std::vector<LoopAnchor> anchors; // Sorted ascending by u
+};
+
+static double primitiveLength(const PathPrimitive& prim) {
+    if (prim.type == PrimitiveType::LINE) {
+        return distPt(prim.startPt, prim.endPt);
+    } else if (prim.type == PrimitiveType::ARC) {
+        double a1 = std::atan2(prim.startPt.y - prim.center.y, prim.startPt.x - prim.center.x);
+        double a2 = std::atan2(prim.endPt.y - prim.center.y, prim.endPt.x - prim.center.x);
+        double da = prim.isCCW ? (a2 - a1) : (a1 - a2);
+        while (da <= 0.0) da += 2.0 * M_PI;
+        while (da > 2.0 * M_PI) da -= 2.0 * M_PI;
+        return da * prim.radius;
+    }
+    return 0.0;
+}
+
+static double projectPointToPrimitive(const DxfPoint& pt, const PathPrimitive& prim, DxfPoint& outProj, double& outDistAlongPrim) {
+    if (prim.type == PrimitiveType::LINE) {
+        double dx = prim.endPt.x - prim.startPt.x;
+        double dy = prim.endPt.y - prim.startPt.y;
+        double lenSq = dx * dx + dy * dy;
+        double t = 0.0;
+        if (lenSq > 1e-10) {
+            t = ((pt.x - prim.startPt.x) * dx + (pt.y - prim.startPt.y) * dy) / lenSq;
+            t = std::max(0.0, std::min(1.0, t));
+        }
+        outProj = DxfPoint(prim.startPt.x + t * dx, prim.startPt.y + t * dy);
+        outDistAlongPrim = std::sqrt(lenSq) * t;
+        return distPt(pt, outProj);
+    } else if (prim.type == PrimitiveType::ARC) {
+        double dCenter = distPt(pt, prim.center);
+        if (dCenter < 1e-9) {
+            outProj = prim.startPt;
+        } else {
+            outProj = DxfPoint(prim.center.x + prim.radius * (pt.x - prim.center.x) / dCenter,
+                               prim.center.y + prim.radius * (pt.y - prim.center.y) / dCenter);
+        }
+        double aStart = std::atan2(prim.startPt.y - prim.center.y, prim.startPt.x - prim.center.x);
+        double aProj  = std::atan2(outProj.y - prim.center.y, outProj.x - prim.center.x);
+        double da = prim.isCCW ? (aProj - aStart) : (aStart - aProj);
+        while (da < 0.0) da += 2.0 * M_PI;
+        while (da >= 2.0 * M_PI) da -= 2.0 * M_PI;
+        outDistAlongPrim = da * prim.radius;
+        return distPt(pt, outProj);
+    }
+    outProj = pt;
+    outDistAlongPrim = 0.0;
+    return 1e9;
+}
+
+static bool traceBoundarySubpath(
+    const AnalyticalPath& loop,
+    const DxfPoint& startPt,
+    int startPrimIdx,
+    double targetLength,
+    bool forwardAlongLoop,
+    std::vector<PathPrimitive>& outForward,
+    std::vector<PathPrimitive>& outRetrace)
+{
+    outForward.clear();
+    outRetrace.clear();
+    size_t numPrims = loop.size();
+    if (numPrims == 0 || targetLength <= 1e-4) return false;
+
+    DxfPoint curPt = startPt;
+    double remLen = targetLength;
+    int curIdx = startPrimIdx;
+    int maxIter = 2 * (int)numPrims;
+    int iter = 0;
+
+    while (remLen > 1e-4 && iter++ < maxIter) {
+        const auto& prim = loop[curIdx];
+
+        if (prim.type == PrimitiveType::LINE) {
+            DxfPoint vertPt = forwardAlongLoop ? prim.endPt : prim.startPt;
+            double dAvail = distPt(curPt, vertPt);
+            double dStep = std::min(remLen, dAvail);
+
+            if (dStep <= 1e-4) {
+                int nextIdx = forwardAlongLoop ? (curIdx + 1) % (int)numPrims : (curIdx + (int)numPrims - 1) % (int)numPrims;
+                curPt = forwardAlongLoop ? loop[nextIdx].startPt : loop[nextIdx].endPt;
+                curIdx = nextIdx;
+                continue;
+            }
+
+            DxfPoint nextPt;
+            if (dStep >= dAvail - 1e-4) {
+                nextPt = vertPt;
+            } else {
+                double t = dStep / dAvail;
+                nextPt = DxfPoint(curPt.x + t * (vertPt.x - curPt.x), curPt.y + t * (vertPt.y - curPt.y));
+            }
+
+            outForward.push_back(PathPrimitive::CreateLine(curPt, nextPt));
+            curPt = nextPt;
+            remLen -= dStep;
+
+            if (remLen > 1e-4) {
+                int nextIdx = forwardAlongLoop ? (curIdx + 1) % (int)numPrims : (curIdx + (int)numPrims - 1) % (int)numPrims;
+                curPt = forwardAlongLoop ? loop[nextIdx].startPt : loop[nextIdx].endPt;
+                curIdx = nextIdx;
+            }
+        } else if (prim.type == PrimitiveType::ARC) {
+            if (prim.radius < 1e-6) return false;
+
+            DxfPoint vertPt = forwardAlongLoop ? prim.endPt : prim.startPt;
+            double aCur  = std::atan2(curPt.y - prim.center.y, curPt.x - prim.center.x);
+            double aVert = std::atan2(vertPt.y - prim.center.y, vertPt.x - prim.center.x);
+
+            double sDir = (forwardAlongLoop == prim.isCCW) ? 1.0 : -1.0;
+            double da = sDir * (aVert - aCur);
+            while (da <= 0.0) da += 2.0 * M_PI;
+            while (da > 2.0 * M_PI) da -= 2.0 * M_PI;
+
+            double dAvail = da * prim.radius;
+            double dStep = std::min(remLen, dAvail);
+
+            if (dStep <= 1e-4) {
+                int nextIdx = forwardAlongLoop ? (curIdx + 1) % (int)numPrims : (curIdx + (int)numPrims - 1) % (int)numPrims;
+                curPt = forwardAlongLoop ? loop[nextIdx].startPt : loop[nextIdx].endPt;
+                curIdx = nextIdx;
+                continue;
+            }
+
+            bool subCCW = (sDir > 0.0);
+            DxfPoint nextPt;
+            if (dStep >= dAvail - 1e-4) {
+                nextPt = vertPt;
+            } else {
+                double daStep = sDir * (dStep / prim.radius);
+                double aNext = aCur + daStep;
+                nextPt = DxfPoint(prim.center.x + prim.radius * std::cos(aNext),
+                                  prim.center.y + prim.radius * std::sin(aNext));
+            }
+
+            outForward.push_back(PathPrimitive::CreateArc(curPt, nextPt, prim.center, prim.radius, subCCW));
+            curPt = nextPt;
+            remLen -= dStep;
+
+            if (remLen > 1e-4) {
+                int nextIdx = forwardAlongLoop ? (curIdx + 1) % (int)numPrims : (curIdx + (int)numPrims - 1) % (int)numPrims;
+                curPt = forwardAlongLoop ? loop[nextIdx].startPt : loop[nextIdx].endPt;
+                curIdx = nextIdx;
+            }
+        }
+    }
+
+    if (outForward.empty()) return false;
+
+    outRetrace.clear();
+    outRetrace.reserve(outForward.size());
+    for (auto it = outForward.rbegin(); it != outForward.rend(); ++it) {
+        outRetrace.push_back(reversePrimitive(*it));
+    }
+
+    return true;
+}
+
 std::vector<AnalyticalPath> generateFloorClearingToolpaths(
     const LevelClearingZones& zones,
     double toolDiameter,
@@ -729,13 +909,183 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
 
         if (segments.empty()) continue;
 
+        // Build loop anchor lists for topological adjacency and minimal spurs
+        std::vector<LoopAnchorList> loopAnchorLists;
+        loopAnchorLists.reserve(zones.allowedEnvelope.toolCenterBoundaries.size() +
+                                zones.allowedEnvelope.toolCenterHoleBoundaries.size());
+
+        for (size_t l = 0; l < zones.allowedEnvelope.toolCenterBoundaries.size(); ++l) {
+            const auto& loop = zones.allowedEnvelope.toolCenterBoundaries[l];
+            LoopAnchorList lal;
+            lal.loopType = EnvelopeLoopType::OUTER;
+            lal.loopIdx = (int)l;
+            lal.totalPerimeter = 0.0;
+            lal.primStartU.reserve(loop.size());
+            for (const auto& prim : loop) {
+                lal.primStartU.push_back(lal.totalPerimeter);
+                lal.totalPerimeter += primitiveLength(prim);
+            }
+            loopAnchorLists.push_back(lal);
+        }
+
+        for (size_t l = 0; l < zones.allowedEnvelope.toolCenterHoleBoundaries.size(); ++l) {
+            const auto& loop = zones.allowedEnvelope.toolCenterHoleBoundaries[l];
+            LoopAnchorList lal;
+            lal.loopType = EnvelopeLoopType::HOLE;
+            lal.loopIdx = (int)l;
+            lal.totalPerimeter = 0.0;
+            lal.primStartU.reserve(loop.size());
+            for (const auto& prim : loop) {
+                lal.primStartU.push_back(lal.totalPerimeter);
+                lal.totalPerimeter += primitiveLength(prim);
+            }
+            loopAnchorLists.push_back(lal);
+        }
+
+        // Register segment endpoints as anchors
+        for (const auto& s : segments) {
+            for (int endpt = 0; endpt < 2; ++endpt) {
+                bool isExit = (endpt == 1);
+                const DxfPoint& pt = isExit ? s.worldEnd : s.worldStart;
+
+                int bestListIdx = -1;
+                int bestPrimIdx = -1;
+                DxfPoint bestProj;
+                double bestU = 0.0;
+                double bestDist = 1e9;
+
+                for (size_t listIdx = 0; listIdx < loopAnchorLists.size(); ++listIdx) {
+                    const auto& lal = loopAnchorLists[listIdx];
+                    const auto& loop = (lal.loopType == EnvelopeLoopType::OUTER) ?
+                        zones.allowedEnvelope.toolCenterBoundaries[lal.loopIdx] :
+                        zones.allowedEnvelope.toolCenterHoleBoundaries[lal.loopIdx];
+
+                    for (size_t p = 0; p < loop.size(); ++p) {
+                        DxfPoint proj;
+                        double distAlong = 0.0;
+                        double d = projectPointToPrimitive(pt, loop[p], proj, distAlong);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestListIdx = (int)listIdx;
+                            bestPrimIdx = (int)p;
+                            bestProj = proj;
+                            bestU = lal.primStartU[p] + distAlong;
+                        }
+                    }
+                }
+
+                if (bestDist <= 0.2 && bestListIdx >= 0) {
+                    LoopAnchor anc;
+                    anc.loopType = loopAnchorLists[bestListIdx].loopType;
+                    anc.loopIdx = loopAnchorLists[bestListIdx].loopIdx;
+                    anc.segId = s.segId;
+                    anc.isExit = isExit;
+                    anc.passIdx = s.passIdx;
+                    anc.u = bestU;
+                    anc.projPt = bestProj;
+                    anc.primIdx = bestPrimIdx;
+                    loopAnchorLists[bestListIdx].anchors.push_back(anc);
+                }
+            }
+        }
+
+        // Sort anchors circularly along each loop
+        for (auto& lal : loopAnchorLists) {
+            std::sort(lal.anchors.begin(), lal.anchors.end(), [](const LoopAnchor& a, const LoopAnchor& b) {
+                return a.u < b.u;
+            });
+        }
+
+        // Map (segId, isExit) -> (listIdx, anchorIdx)
+        struct EndpointAnchorRef {
+            int listIdx = -1;
+            int anchorIdx = -1;
+        };
+        std::vector<EndpointAnchorRef> endpointAnchors(2 * segments.size(), {-1, -1});
+        for (size_t listIdx = 0; listIdx < loopAnchorLists.size(); ++listIdx) {
+            const auto& lal = loopAnchorLists[listIdx];
+            for (size_t a = 0; a < lal.anchors.size(); ++a) {
+                const auto& anc = lal.anchors[a];
+                int key = 2 * anc.segId + (anc.isExit ? 1 : 0);
+                if (key >= 0 && key < (int)endpointAnchors.size()) {
+                    endpointAnchors[key] = {(int)listIdx, (int)a};
+                }
+            }
+        }
+
+        // Track spurred / linked gaps on each loop
+        std::vector<std::vector<bool>> loopGapSpurred(loopAnchorLists.size());
+        for (size_t listIdx = 0; listIdx < loopAnchorLists.size(); ++listIdx) {
+            loopGapSpurred[listIdx].assign(loopAnchorLists[listIdx].anchors.size(), false);
+        }
+
         std::vector<AnalyticalPath> paths;
         AnalyticalPath currentPath;
         double totalCutLen = 0.0;
         double totalLinkLen = 0.0;
+
+        auto tryEmitSpur = [&](const EndpointAnchorRef& ref, AnalyticalPath& path) {
+            if (ref.listIdx < 0 || ref.anchorIdx < 0) return;
+            auto& lal = loopAnchorLists[ref.listIdx];
+            int M = (int)lal.anchors.size();
+            if (M < 2) return;
+
+            int idxA = ref.anchorIdx;
+            const auto& ancA = lal.anchors[idxA];
+            const auto& loop = (ancA.loopType == EnvelopeLoopType::OUTER) ?
+                zones.allowedEnvelope.toolCenterBoundaries[ancA.loopIdx] :
+                zones.allowedEnvelope.toolCenterHoleBoundaries[ancA.loopIdx];
+
+            // Check forward neighbor
+            int idxFwd = (idxA + 1) % M;
+            const auto& ancFwd = lal.anchors[idxFwd];
+            int gapFwd = idxA;
+
+            if (!loopGapSpurred[ref.listIdx][gapFwd]) {
+                if (std::abs(ancA.passIdx - ancFwd.passIdx) == 1) {
+                    double L = (ancFwd.u >= ancA.u) ? (ancFwd.u - ancA.u) : (ancFwd.u + lal.totalPerimeter - ancA.u);
+                    if (L > actualStep + 1e-3) {
+                        double Lspur = L - actualStep;
+                        std::vector<PathPrimitive> fwdPrims, revPrims;
+                        if (traceBoundarySubpath(loop, ancA.projPt, ancA.primIdx, Lspur, true, fwdPrims, revPrims)) {
+                            for (const auto& p : fwdPrims) path.push_back(p);
+                            for (const auto& p : revPrims) path.push_back(p);
+                            loopGapSpurred[ref.listIdx][gapFwd] = true;
+                            totalCutLen += 2.0 * Lspur;
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Check backward neighbor
+            int idxBwd = (idxA + M - 1) % M;
+            const auto& ancBwd = lal.anchors[idxBwd];
+            int gapBwd = idxBwd;
+
+            if (!loopGapSpurred[ref.listIdx][gapBwd]) {
+                if (std::abs(ancA.passIdx - ancBwd.passIdx) == 1) {
+                    double L = (ancA.u >= ancBwd.u) ? (ancA.u - ancBwd.u) : (ancA.u + lal.totalPerimeter - ancBwd.u);
+                    if (L > actualStep + 1e-3) {
+                        double Lspur = L - actualStep;
+                        std::vector<PathPrimitive> fwdPrims, revPrims;
+                        if (traceBoundarySubpath(loop, ancA.projPt, ancA.primIdx, Lspur, false, fwdPrims, revPrims)) {
+                            for (const auto& p : fwdPrims) path.push_back(p);
+                            for (const auto& p : revPrims) path.push_back(p);
+                            loopGapSpurred[ref.listIdx][gapBwd] = true;
+                            totalCutLen += 2.0 * Lspur;
+                            return;
+                        }
+                    }
+                }
+            }
+        };
+
         size_t visitedCount = 0;
         DxfPoint curPt(0, 0);
         int curPass = -1;
+        int curSegId = -1;
+        bool curIsExit = true;
         int passDir = 1;
         bool hasCur = false;
 
@@ -756,12 +1106,21 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
                 seg.visited = true;
                 visitedCount++;
 
-                PathPrimitive cutPrim = PathPrimitive::CreateLine(seg.worldStart, seg.worldEnd);
-                currentPath.push_back(cutPrim);
-                totalCutLen += distPt(seg.worldStart, seg.worldEnd);
+                DxfPoint entryPt = seg.worldStart;
+                DxfPoint exitPt  = seg.worldEnd;
 
-                curPt = seg.worldEnd;
+                // Check entry spur before cut stroke
+                EndpointAnchorRef refEntry = endpointAnchors[2 * seg.segId + 0];
+                tryEmitSpur(refEntry, currentPath);
+
+                PathPrimitive cutPrim = PathPrimitive::CreateLine(entryPt, exitPt);
+                currentPath.push_back(cutPrim);
+                totalCutLen += distPt(entryPt, exitPt);
+
+                curPt = exitPt;
                 curPass = seg.passIdx;
+                curSegId = seg.segId;
+                curIsExit = true;
                 passDir = 1;
                 hasCur = true;
                 continue;
@@ -850,13 +1209,31 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
                 seg.visited = true;
                 visitedCount++;
 
+                DxfPoint entryPt = enterLeft ? seg.worldStart : seg.worldEnd;
+                DxfPoint exitPt  = enterLeft ? seg.worldEnd   : seg.worldStart;
+                int nextEntryKey = enterLeft ? 0 : 1;
+
+                EndpointAnchorRef refCurExit = endpointAnchors[2 * curSegId + (curIsExit ? 1 : 0)];
+                EndpointAnchorRef refNextEntry = endpointAnchors[2 * seg.segId + nextEntryKey];
+
+                if (refCurExit.listIdx >= 0 && refCurExit.listIdx == refNextEntry.listIdx) {
+                    int M = (int)loopAnchorLists[refCurExit.listIdx].anchors.size();
+                    if (M >= 2) {
+                        if ((refCurExit.anchorIdx + 1) % M == refNextEntry.anchorIdx) {
+                            loopGapSpurred[refCurExit.listIdx][refCurExit.anchorIdx] = true;
+                        } else if ((refNextEntry.anchorIdx + 1) % M == refCurExit.anchorIdx) {
+                            loopGapSpurred[refCurExit.listIdx][refNextEntry.anchorIdx] = true;
+                        }
+                    }
+                }
+
                 for (const auto& lp : bestLinkPrims) {
                     currentPath.push_back(lp);
                 }
                 totalLinkLen += bestLinkDist;
 
-                DxfPoint entryPt = enterLeft ? seg.worldStart : seg.worldEnd;
-                DxfPoint exitPt  = enterLeft ? seg.worldEnd   : seg.worldStart;
+                // Check entry spur at entryPt before cut stroke
+                tryEmitSpur(refNextEntry, currentPath);
 
                 PathPrimitive cutPrim = PathPrimitive::CreateLine(entryPt, exitPt);
                 currentPath.push_back(cutPrim);
@@ -864,14 +1241,23 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
 
                 curPt = exitPt;
                 curPass = seg.passIdx;
+                curSegId = seg.segId;
+                curIsExit = enterLeft ? true : false;
             } else {
                 // Tier C: End of current branch. Break chain cleanly and take safe Z air-jump
+                EndpointAnchorRef refCurExit = endpointAnchors[2 * curSegId + (curIsExit ? 1 : 0)];
+                tryEmitSpur(refCurExit, currentPath);
+
                 if (!currentPath.empty()) paths.push_back(currentPath);
                 currentPath.clear();
                 hasCur = false;
             }
         }
 
+        if (hasCur) {
+            EndpointAnchorRef refCurExit = endpointAnchors[2 * curSegId + (curIsExit ? 1 : 0)];
+            tryEmitSpur(refCurExit, currentPath);
+        }
         if (!currentPath.empty()) paths.push_back(currentPath);
 
         // Score: primary goal is minimal chain breaks (retracts), secondary is minimal travel
