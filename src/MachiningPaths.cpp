@@ -392,7 +392,7 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
     double stepoverPercent)
 {
     std::vector<AnalyticalPath> result;
-    if (zones.requiredCoverage.outerBoundaries.empty()) return result;
+    if (zones.allowedEnvelope.toolCenterBoundaries.empty()) return result;
 
     if (toolDiameter <= 1e-4) toolDiameter = 2.0;
     if (stepoverPercent <= 0.0) stepoverPercent = 70.0;
@@ -408,9 +408,9 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
         double cosA = std::cos(rad), sinA = std::sin(rad);
 
         std::vector<std::vector<PathPrimitive>> rotOuterLoops;
-        rotOuterLoops.reserve(zones.requiredCoverage.outerBoundaries.size());
+        rotOuterLoops.reserve(zones.allowedEnvelope.toolCenterBoundaries.size());
         double minY = 1e9, maxY = -1e9;
-        for (const auto& loop : zones.requiredCoverage.outerBoundaries) {
+        for (const auto& loop : zones.allowedEnvelope.toolCenterBoundaries) {
             std::vector<PathPrimitive> rotLoop;
             rotLoop.reserve(loop.size());
             for (const auto& p : loop) {
@@ -429,8 +429,8 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
         if (rotOuterLoops.empty() || maxY - minY <= 1e-4) continue;
 
         std::vector<std::vector<PathPrimitive>> rotHoleLoops;
-        rotHoleLoops.reserve(zones.requiredCoverage.holeBoundaries.size());
-        for (const auto& loop : zones.requiredCoverage.holeBoundaries) {
+        rotHoleLoops.reserve(zones.allowedEnvelope.toolCenterHoleBoundaries.size());
+        for (const auto& loop : zones.allowedEnvelope.toolCenterHoleBoundaries) {
             std::vector<PathPrimitive> rotLoop;
             rotLoop.reserve(loop.size());
             for (const auto& p : loop) {
@@ -550,12 +550,53 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
             if (hasCur) {
                 double dLink = distPt(curPt, entryPt);
                 totalLinkLen += dLink;
-                if (dLink <= 2.5 * actualStep && std::abs(seg.passIdx - curPass) == 1) {
+                bool canLink = (dLink <= 2.5 * actualStep && std::abs(seg.passIdx - curPass) == 1);
+                if (canLink) {
                     PathPrimitive linkPrim;
                     linkPrim.type = PrimitiveType::LINE;
                     linkPrim.startPt = unrot(curPt.x, curPt.y);
                     linkPrim.endPt = unrot(entryPt.x, entryPt.y);
-                    currentPath.push_back(linkPrim);
+
+                    // Validate link does not cross or enter any allowedEnvelope hole for tool center
+                    for (const auto& holeLoop : zones.allowedEnvelope.toolCenterHoleBoundaries) {
+                        DxfPoint midPt((linkPrim.startPt.x + linkPrim.endPt.x) * 0.5,
+                                       (linkPrim.startPt.y + linkPrim.endPt.y) * 0.5);
+                        if (isPointInsideAnalyticalPath(midPt, holeLoop)) {
+                            canLink = false;
+                            break;
+                        }
+                        DxfPoint pt1((3.0 * linkPrim.startPt.x + linkPrim.endPt.x) * 0.25,
+                                     (3.0 * linkPrim.startPt.y + linkPrim.endPt.y) * 0.25);
+                        if (isPointInsideAnalyticalPath(pt1, holeLoop)) {
+                            canLink = false;
+                            break;
+                        }
+                        DxfPoint pt2((linkPrim.startPt.x + 3.0 * linkPrim.endPt.x) * 0.25,
+                                     (linkPrim.startPt.y + 3.0 * linkPrim.endPt.y) * 0.25);
+                        if (isPointInsideAnalyticalPath(pt2, holeLoop)) {
+                            canLink = false;
+                            break;
+                        }
+                        for (const auto& holePrim : holeLoop) {
+                            DxfPoint interPt;
+                            if (findPrimitiveIntersectionBounded(linkPrim, holePrim, interPt)) {
+                                double dStart = distPt(interPt, linkPrim.startPt);
+                                double dEnd = distPt(interPt, linkPrim.endPt);
+                                if (dStart > 1e-3 && dEnd > 1e-3) {
+                                    canLink = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!canLink) break;
+                    }
+
+                    if (canLink) {
+                        currentPath.push_back(linkPrim);
+                    } else {
+                        if (!currentPath.empty()) paths.push_back(currentPath);
+                        currentPath.clear();
+                    }
                 } else {
                     if (!currentPath.empty()) paths.push_back(currentPath);
                     currentPath.clear();
