@@ -75,9 +75,10 @@
 
 ---
 
-## allowedEnvelope around material too restrictive
+## allowedEnvelope around material calculation (RESOLVED)
 
-allowedEnvelope = material.cutZoneOuter expanded by tool radius is not enough (efficient?) for high overcut?
+- `allowedEnvelope.outer = offset(material.outline, toolRadius + overcutAbsolute, outwards)` -> cutting boundary (cutting edge must stay inside)
+- `allowedEnvelope.toolCenter = offset(material.outline, overcutAbsolute, outwards)` -> cutter center boundary (tool center must stay inside)
 
 ## Sharp Machining Corner Spurs Along Boss Toolpath
 
@@ -151,7 +152,8 @@ Element: [Boss 1 outline] -> Operation: [offset outwards by avoidance margin] ->
 Element: [Boss 2 outline] -> Operation: [offset outwards by avoidance margin] -> Element: [Boss 2 allowed envelope (hole, outside is allowed)]
 ...etc. for all bosses on stock...
 
-Element: [Stock outline] -> Operation: [offset outwards by air margin] -> Element: [Stock allowed envelope (area, inside is allowed)]
+Element: [Material outline] -> Operation: [offset outwards by (toolRadius + overcutAbsolute)] -> Element: [allowedEnvelope.outer (cutting limit, inside is allowed)]
+Element: [Material outline] -> Operation: [offset outwards by overcutAbsolute] -> Element: [allowedEnvelope.toolCenter (tool center limit, inside is allowed)]
 
 ### requiredCoverage
 

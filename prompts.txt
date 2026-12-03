@@ -77,3 +77,27 @@ Also, there is the possible "high speed mode" with spurs. That mode may use the 
 Create a plan for this and save it.
 
 Collect topics discussed but not being part of this plan and save them to a TODO file.
+
+Floor clearing toolpath is mostly good.
+It zig-zags as expected - mostly.
+When the angle between the zig-zig lines and a boss (island) outline is small (almost parallel), the link between the zig-zags (line) violates the allowed envelope and is removed.
+That is correct.
+However, it can be avoided by connecting parallel to the boss in that case (and only in that case).
+Plan this.
+
+
+That does not answer my question. Answer with variable names and operations, e.g. offset(material.outline, tool diameter, outwards) - offset(island.outline, boss margin, outwards).
+Avoid formatting that is hard to read as pure text.
+Do not talk about anything else, give me the "pseudo formulas" only. 
+allowedEnvelope = allowedEnvelope.outer - sum(allowedEnvelope.holes)
+Where:
+allowedEnvelope.outer = offset(material.cutZoneOuter, toolRadius, outwards)
+(fallback if cutZoneOuter is missing: offset(material.toolPath, 2 * toolRadius, outwards))
+allowedEnvelope.holes = offset(island.outline, avoidanceMargin, outwards)
+Expressed from base outlines:
+material.toolPath = offset(material.outline, (overcutPercent / 100 - 0.5) * toolDiameter, outwards)
+material.cutZoneOuter = offset(material.toolPath, toolRadius, outwards)
+                      = offset(material.outline, (overcutPercent / 100) * toolDiameter, outwards)
+allowedEnvelope.outer = offset(material.outline, (overcutPercent / 100) * toolDiameter + toolRadius, outwards)
+allowedEnvelope.holes = offset(island.outline, (bossAvoidancePercent / 100) * toolDiameter, outwards)
+allowedEnvelope = offset(material.outline, (overcutPercent / 100) * toolDiameter + toolRadius, outwards) - sum(offset(island.outline, (bossAvoidancePercent / 100) * toolDiameter, outwards))

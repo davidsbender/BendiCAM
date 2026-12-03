@@ -23,6 +23,7 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
 
     if (overcutPercent < 0.0) overcutPercent = 0.0;
     double overcutDist = (overcutPercent / 100.0) * toolDiameter;
+    double overcutAbsolute = overcutDist;
     double reqHoleOffset = std::max(0.0, toolDiameter - overcutDist);
 
     // 1. Collect concrete boss wall outline milling toolpaths for EVERY boss/island on this level
@@ -42,24 +43,48 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
     }
 
     // 2. Compute the Two Geometric Clearing Domains for Floor Clearing
-    // A. allowedEnvelope (hard safety roaming boundary for cutter center)
-    // Outer: floor boundary expanded into stock clearance/air (+toolRadius)
-    if (!levelPaths.material->material.cutZoneOuter.empty()) {
-        for (const auto& loop : levelPaths.material->material.cutZoneOuter) {
-            if (loop.size() < 2) continue;
-            auto airLoops = offsetAnalyticalPath(loop, -toolRadius);
-            for (auto airLoop : airLoops) {
-                ensureLoopOrientation(airLoop, true);
-                result.clearingZones.allowedEnvelope.outerBoundaries.push_back(airLoop);
+    // A. allowedEnvelope
+    // - outer: offset(material.outline, toolRadius + overcutAbsolute, outwards) -> cutting must be inside
+    // - toolCenter: offset(material.outline, overcutAbsolute, outwards) -> tool center must be inside
+    const auto& matOutlineSources = !levelPaths.material->material.outline.empty()
+        ? levelPaths.material->material.outline
+        : (!levelPaths.material->material.cutZoneOuter.empty()
+            ? levelPaths.material->material.cutZoneOuter
+            : levelPaths.material->material.toolPath);
+
+    double allowedOuterOffset = toolRadius + overcutAbsolute;
+    for (const auto& loop : matOutlineSources) {
+        if (loop.size() < 2) continue;
+        AnalyticalPath cleanLoop = loop;
+        ensureLoopOrientation(cleanLoop, true);
+
+        // 1. allowedEnvelope.outer (cutting limit)
+        if (allowedOuterOffset <= 1e-6) {
+            result.clearingZones.allowedEnvelope.outerBoundaries.push_back(cleanLoop);
+        } else {
+            auto outLoops = offsetAnalyticalPath(cleanLoop, -allowedOuterOffset);
+            if (outLoops.empty()) {
+                result.clearingZones.allowedEnvelope.outerBoundaries.push_back(cleanLoop);
+            } else {
+                for (auto& outLoop : outLoops) {
+                    ensureLoopOrientation(outLoop, true);
+                    result.clearingZones.allowedEnvelope.outerBoundaries.push_back(outLoop);
+                }
             }
         }
-    } else {
-        for (const auto& loop : levelPaths.material->material.toolPath) {
-            if (loop.size() < 2) continue;
-            auto airLoops = offsetAnalyticalPath(loop, -2.0 * toolRadius);
-            for (auto airLoop : airLoops) {
-                ensureLoopOrientation(airLoop, true);
-                result.clearingZones.allowedEnvelope.outerBoundaries.push_back(airLoop);
+
+        // 2. allowedEnvelope.toolCenter (cutter center limit)
+        if (overcutAbsolute <= 1e-6) {
+            result.clearingZones.allowedEnvelope.toolCenterBoundaries.push_back(cleanLoop);
+        } else {
+            auto tcLoops = offsetAnalyticalPath(cleanLoop, -overcutAbsolute);
+            if (tcLoops.empty()) {
+                result.clearingZones.allowedEnvelope.toolCenterBoundaries.push_back(cleanLoop);
+            } else {
+                for (auto& tcLoop : tcLoops) {
+                    ensureLoopOrientation(tcLoop, true);
+                    result.clearingZones.allowedEnvelope.toolCenterBoundaries.push_back(tcLoop);
+                }
             }
         }
     }

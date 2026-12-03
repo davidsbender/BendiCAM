@@ -11,9 +11,9 @@
     "feedXY": 500,
     "feedZ": 250,
     "stepdown": 1,
-    "stepover": 70,
+    "stepover": 100,
     "rampAngle": 20,
-    "bossMargin": 20
+    "bossMargin": 50
   },
   "material": {
     "topHeight": 10,

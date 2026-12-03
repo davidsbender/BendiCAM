@@ -2221,13 +2221,17 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
                             const auto& zones = m_levelMachiningPaths.clearingZones;
                             wxColour colReqCoverageOuter(0, 120, 230); // Solid Vibrant Blue for mandatory included floor coverage
                             wxColour colReqCoverageHole(220, 50, 50);  // Solid Vibrant Red for excluded boss cutouts
-                            wxColour colAllowedOuter(80, 180, 240);   // Dashed Soft Cyan for allowed outer roaming boundary
-                            wxColour colAllowedObstacle(230, 80, 80); // Dashed Soft Red for boss avoidance boundary (outline + margin)
+                            wxColour colAllowedOuter(80, 180, 240);       // Dashed Soft Cyan for allowed cutting boundary
+                            wxColour colAllowedToolCenter(60, 210, 160);   // Dashed Soft Mint for allowed tool center boundary
+                            wxColour colAllowedObstacle(230, 80, 80);     // Dashed Soft Red for boss avoidance boundary (outline + margin)
 
                             // A. Allowed Roaming Envelope (Dashed Guides)
                             if (showAllowedEnvelope) {
                                 if (!zones.allowedEnvelope.outerBoundaries.empty()) {
                                     drawPaths(zones.allowedEnvelope.outerBoundaries, colAllowedOuter, true);
+                                }
+                                if (!zones.allowedEnvelope.toolCenterBoundaries.empty()) {
+                                    drawPaths(zones.allowedEnvelope.toolCenterBoundaries, colAllowedToolCenter, true);
                                 }
                                 if (!zones.allowedEnvelope.holeBoundaries.empty()) {
                                     drawPaths(zones.allowedEnvelope.holeBoundaries, colAllowedObstacle, true);

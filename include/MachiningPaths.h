@@ -7,14 +7,27 @@
 
 // Generic 2D planar domain represented as outer loop(s) with hole(s)
 struct ClearingDomain {
-    // Outer boundary loops (tool center must stay INSIDE)
+    // Outer boundary loops (cutting edge must stay INSIDE)
     std::vector<AnalyticalPath> outerBoundaries;
+
+    // Tool center boundary loops (cutter center must stay INSIDE)
+    std::vector<AnalyticalPath> toolCenterBoundaries;
 
     // Hole / obstacle loops (tool center must stay OUTSIDE)
     std::vector<AnalyticalPath> holeBoundaries;
 
+    // Accessors matching mathematical specification
+    const std::vector<AnalyticalPath>& outer() const { return outerBoundaries; }
+    std::vector<AnalyticalPath>& outer() { return outerBoundaries; }
+
+    const std::vector<AnalyticalPath>& toolCenter() const { return toolCenterBoundaries; }
+    std::vector<AnalyticalPath>& toolCenter() { return toolCenterBoundaries; }
+
+    const std::vector<AnalyticalPath>& holes() const { return holeBoundaries; }
+    std::vector<AnalyticalPath>& holes() { return holeBoundaries; }
+
     bool empty() const {
-        return outerBoundaries.empty() && holeBoundaries.empty();
+        return outerBoundaries.empty() && toolCenterBoundaries.empty() && holeBoundaries.empty();
     }
 };
 
