@@ -148,8 +148,8 @@ When a boss toolpath clips against a material floor boundary (e.g. where a boss 
 
 ### allowedEnvelope
 
-Element: [Boss 1 outline] -> Operation: [offset outwards by avoidance margin] -> Element: [Boss 1 allowed envelope (hole, outside is allowed)]
-Element: [Boss 2 outline] -> Operation: [offset outwards by avoidance margin] -> Element: [Boss 2 allowed envelope (hole, outside is allowed)]
+Element: [Boss 1 outline] -> Operation: [offset outwards by bossAvoidanceAbsolute] -> Element: [Boss 1 allowed envelope hole (cutting limit, outside is allowed)]
+Element: [Boss 1 outline] -> Operation: [offset outwards by (bossAvoidanceAbsolute + toolRadius)] -> Element: [Boss 1 allowed envelope tool center (tool center limit, outside is allowed)]
 ...etc. for all bosses on stock...
 
 Element: [Material outline] -> Operation: [offset outwards by (toolRadius + overcutAbsolute)] -> Element: [allowedEnvelope.outer (cutting limit, inside is allowed)]

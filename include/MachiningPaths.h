@@ -7,27 +7,30 @@
 
 // Generic 2D planar domain represented as outer loop(s) with hole(s)
 struct ClearingDomain {
-    // Outer boundary loops (cutting edge must stay INSIDE)
-    std::vector<AnalyticalPath> outerBoundaries;
+    // 1. Cutting boundary loops (cutter flutes / material removal limit)
+    std::vector<AnalyticalPath> outerBoundaries;          // Cutting edge must stay INSIDE
+    std::vector<AnalyticalPath> holeBoundaries;           // Cutting edge must stay OUTSIDE
 
-    // Tool center boundary loops (cutter center must stay INSIDE)
-    std::vector<AnalyticalPath> toolCenterBoundaries;
-
-    // Hole / obstacle loops (tool center must stay OUTSIDE)
-    std::vector<AnalyticalPath> holeBoundaries;
+    // 2. Tool center boundary loops (cutter center point limit)
+    std::vector<AnalyticalPath> toolCenterBoundaries;      // Tool center must stay INSIDE
+    std::vector<AnalyticalPath> toolCenterHoleBoundaries;  // Tool center must stay OUTSIDE
 
     // Accessors matching mathematical specification
     const std::vector<AnalyticalPath>& outer() const { return outerBoundaries; }
     std::vector<AnalyticalPath>& outer() { return outerBoundaries; }
 
-    const std::vector<AnalyticalPath>& toolCenter() const { return toolCenterBoundaries; }
-    std::vector<AnalyticalPath>& toolCenter() { return toolCenterBoundaries; }
-
     const std::vector<AnalyticalPath>& holes() const { return holeBoundaries; }
     std::vector<AnalyticalPath>& holes() { return holeBoundaries; }
 
+    const std::vector<AnalyticalPath>& toolCenter() const { return toolCenterBoundaries; }
+    std::vector<AnalyticalPath>& toolCenter() { return toolCenterBoundaries; }
+
+    const std::vector<AnalyticalPath>& toolCenters() const { return toolCenterHoleBoundaries; }
+    std::vector<AnalyticalPath>& toolCenters() { return toolCenterHoleBoundaries; }
+
     bool empty() const {
-        return outerBoundaries.empty() && toolCenterBoundaries.empty() && holeBoundaries.empty();
+        return outerBoundaries.empty() && toolCenterBoundaries.empty()
+            && holeBoundaries.empty() && toolCenterHoleBoundaries.empty();
     }
 };
 

@@ -85,10 +85,12 @@ That is correct.
 However, it can be avoided by connecting parallel to the boss in that case (and only in that case).
 Plan this.
 
-
-That does not answer my question. Answer with variable names and operations, e.g. offset(material.outline, tool diameter, outwards) - offset(island.outline, boss margin, outwards).
+How are allowedEnvelope calculated now? Explain with shape offsetting inward/outward and shape operations (subtraction).
+Answer with variable names and operations, e.g. offset(material.outline, tool diameter, outwards) - offset(island.outline, boss margin, outwards).
 Avoid formatting that is hard to read as pure text.
 Do not talk about anything else, give me the "pseudo formulas" only. 
+
+
 allowedEnvelope = allowedEnvelope.outer - sum(allowedEnvelope.holes)
 Where:
 allowedEnvelope.outer = offset(material.cutZoneOuter, toolRadius, outwards)

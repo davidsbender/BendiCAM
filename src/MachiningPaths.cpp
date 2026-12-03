@@ -20,6 +20,7 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
     if (bossAvoidancePercent < 0.0) bossAvoidancePercent = 0.0;
     if (bossAvoidancePercent > 100.0) bossAvoidancePercent = 100.0;
     double avoidanceMargin = (bossAvoidancePercent / 100.0) * toolDiameter;
+    double bossAvoidanceAbsolute = avoidanceMargin;
 
     if (overcutPercent < 0.0) overcutPercent = 0.0;
     double overcutDist = (overcutPercent / 100.0) * toolDiameter;
@@ -89,29 +90,44 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
         }
     }
 
-    // Holes: boss outline offset outward by avoidanceMargin (for zero margin, aligns exactly with boss outline)
+    // Holes: boss outline offset outward
+    // - allowedEnvelope.holes = offset(island.outline, bossAvoidanceAbsolute, outwards) -> cutting must be outside
+    // - allowedEnvelope.toolCenters = offset(island.outline, bossAvoidanceAbsolute + toolRadius, outwards) -> tool center must be outside
+    double allowedHoleTcOffset = bossAvoidanceAbsolute + toolRadius;
     for (const auto* island : levelPaths.islands) {
         if (!island || island->island.outline.empty()) continue;
         const auto& baseLoops = island->island.outline;
-        if (avoidanceMargin <= 1e-6) {
-            for (const auto& loop : baseLoops) {
-                if (loop.size() < 2) continue;
-                AnalyticalPath cleanLoop = loop;
-                ensureLoopOrientation(cleanLoop, true);
+        for (const auto& loop : baseLoops) {
+            if (loop.size() < 2) continue;
+            AnalyticalPath cleanLoop = loop;
+            ensureLoopOrientation(cleanLoop, true);
+
+            // 1. allowedEnvelope.holes (cutting flutes must stay outside)
+            if (bossAvoidanceAbsolute <= 1e-6) {
                 result.clearingZones.allowedEnvelope.holeBoundaries.push_back(cleanLoop);
-            }
-        } else {
-            for (const auto& loop : baseLoops) {
-                if (loop.size() < 2) continue;
-                auto avoidLoops = offsetAnalyticalPath(loop, -avoidanceMargin);
+            } else {
+                auto avoidLoops = offsetAnalyticalPath(cleanLoop, -bossAvoidanceAbsolute);
                 if (avoidLoops.empty()) {
-                    AnalyticalPath cleanLoop = loop;
-                    ensureLoopOrientation(cleanLoop, true);
                     result.clearingZones.allowedEnvelope.holeBoundaries.push_back(cleanLoop);
                 } else {
-                    for (auto avLoop : avoidLoops) {
+                    for (auto& avLoop : avoidLoops) {
                         ensureLoopOrientation(avLoop, true);
                         result.clearingZones.allowedEnvelope.holeBoundaries.push_back(avLoop);
+                    }
+                }
+            }
+
+            // 2. allowedEnvelope.toolCenters (tool center must stay outside)
+            if (allowedHoleTcOffset <= 1e-6) {
+                result.clearingZones.allowedEnvelope.toolCenterHoleBoundaries.push_back(cleanLoop);
+            } else {
+                auto tcAvoidLoops = offsetAnalyticalPath(cleanLoop, -allowedHoleTcOffset);
+                if (tcAvoidLoops.empty()) {
+                    result.clearingZones.allowedEnvelope.toolCenterHoleBoundaries.push_back(cleanLoop);
+                } else {
+                    for (auto& tcAvLoop : tcAvoidLoops) {
+                        ensureLoopOrientation(tcAvLoop, true);
+                        result.clearingZones.allowedEnvelope.toolCenterHoleBoundaries.push_back(tcAvLoop);
                     }
                 }
             }
