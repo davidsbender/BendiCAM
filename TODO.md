@@ -65,8 +65,8 @@
 ---
 
 ### 3. Implementation Steps in `src/MachiningPaths.cpp`
-1. **Boundary-Tracing Linker (Part A):**
-   - In `generateFloorClearingToolpaths`, when `dLink > 2.5 * actualStep` and both points lie on a common boundary loop, trace the boundary primitive(s) between them inside the freedom band instead of falling back to a retract/plunge chain break.
+1. **Boundary-Tracing Linker (Part A) - RESOLVED:**
+   - Implemented 3-Tier linker in `generateFloorClearingToolpaths`: Tier A (safe straight line), Tier B (exact analytical boundary glide along circular `ARC` or `LINE` on obstacle/outer loops), and Tier C (clean chain break and safe Z air-jump between branches).
 2. **Localized Boundary Spurs (Part B):**
    - In `generateFloorClearingToolpaths`, on the unlinked side along island boundaries where $S + M > 100\%$ or along curved/angled segments, emit out-and-back boundary spurs along `requiredCoverage.holeBoundaries` towards the previous pass to evacuate the scallop apex.
 3. **Verification:**

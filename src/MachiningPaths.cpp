@@ -295,11 +295,14 @@ static void intersectHLineLocal(double Y, const PathPrimitive& p, std::vector<do
 }
 
 struct ClearingCutSegment {
-    int passIdx;
-    double y;
-    double xStart;
-    double xEnd;
-    bool visited;
+    int segId = -1;
+    int passIdx = -1;
+    double y = 0.0;
+    double xStart = 0.0;
+    double xEnd = 0.0;
+    DxfPoint worldStart;
+    DxfPoint worldEnd;
+    bool visited = false;
 };
 
 struct Interval1D {
@@ -386,6 +389,250 @@ static void extractLoopIntervals1D(double Y, const std::vector<PathPrimitive>& l
     }
 }
 
+static double distPointToPrimitiveLocal(const DxfPoint& pt, const PathPrimitive& prim) {
+    if (prim.type == PrimitiveType::LINE) {
+        double dx = prim.endPt.x - prim.startPt.x;
+        double dy = prim.endPt.y - prim.startPt.y;
+        double lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-10) return distPt(pt, prim.startPt);
+        double t = ((pt.x - prim.startPt.x) * dx + (pt.y - prim.startPt.y) * dy) / lenSq;
+        t = std::max(0.0, std::min(1.0, t));
+        DxfPoint proj(prim.startPt.x + t * dx, prim.startPt.y + t * dy);
+        return distPt(pt, proj);
+    } else if (prim.type == PrimitiveType::ARC) {
+        double dCenter = distPt(pt, prim.center);
+        double radialDiff = std::abs(dCenter - prim.radius);
+        if (isPointOnArcSweepLocal(pt, prim.center, prim.radius, prim.startPt, prim.endPt, prim.isCCW, 0.2)) {
+            return radialDiff;
+        }
+        return std::min(distPt(pt, prim.startPt), distPt(pt, prim.endPt));
+    }
+    return 1e9;
+}
+
+struct PrimitiveAnchor {
+    int loopIdx = -1;
+    int primIdx = -1;
+    double dist = 1e9;
+};
+
+static PrimitiveAnchor findPrimitiveAnchor(const DxfPoint& pt, const std::vector<AnalyticalPath>& loops) {
+    PrimitiveAnchor best;
+    for (size_t l = 0; l < loops.size(); ++l) {
+        for (size_t p = 0; p < loops[l].size(); ++p) {
+            double d = distPointToPrimitiveLocal(pt, loops[l][p]);
+            if (d < best.dist) {
+                best.dist = d;
+                best.loopIdx = (int)l;
+                best.primIdx = (int)p;
+            }
+        }
+    }
+    return best;
+}
+
+static bool isStraightSegmentSafe(
+    const DxfPoint& pA,
+    const DxfPoint& pB,
+    const std::vector<AnalyticalPath>& outerLoops,
+    const std::vector<AnalyticalPath>& holeLoops)
+{
+    PathPrimitive segPrim = PathPrimitive::CreateLine(pA, pB);
+
+    // 1. Hole penetration check
+    for (const auto& holeLoop : holeLoops) {
+        DxfPoint midPt((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5);
+        if (isPointInsideAnalyticalPath(midPt, holeLoop)) return false;
+
+        DxfPoint q1((3.0 * pA.x + pB.x) * 0.25, (3.0 * pA.y + pB.y) * 0.25);
+        if (isPointInsideAnalyticalPath(q1, holeLoop)) return false;
+
+        DxfPoint q2((pA.x + 3.0 * pB.x) * 0.25, (pA.y + 3.0 * pB.y) * 0.25);
+        if (isPointInsideAnalyticalPath(q2, holeLoop)) return false;
+
+        for (const auto& holePrim : holeLoop) {
+            DxfPoint interPt;
+            if (findPrimitiveIntersectionBounded(segPrim, holePrim, interPt)) {
+                double d1 = distPt(interPt, pA);
+                double d2 = distPt(interPt, pB);
+                if (d1 > 1e-3 && d2 > 1e-3) return false;
+            }
+        }
+    }
+
+    // 2. Outer boundary confinement check
+    if (!outerLoops.empty()) {
+        DxfPoint midPt((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5);
+        DxfPoint q1((3.0 * pA.x + pB.x) * 0.25, (3.0 * pA.y + pB.y) * 0.25);
+        DxfPoint q2((pA.x + 3.0 * pB.x) * 0.25, (pA.y + 3.0 * pB.y) * 0.25);
+
+        bool midInside = false, q1Inside = false, q2Inside = false;
+        for (const auto& outLoop : outerLoops) {
+            if (!midInside && isPointInsideAnalyticalPath(midPt, outLoop)) midInside = true;
+            if (!q1Inside && isPointInsideAnalyticalPath(q1, outLoop)) q1Inside = true;
+            if (!q2Inside && isPointInsideAnalyticalPath(q2, outLoop)) q2Inside = true;
+            for (const auto& outPrim : outLoop) {
+                DxfPoint interPt;
+                if (findPrimitiveIntersectionBounded(segPrim, outPrim, interPt)) {
+                    double d1 = distPt(interPt, pA);
+                    double d2 = distPt(interPt, pB);
+                    if (d1 > 1e-3 && d2 > 1e-3) return false;
+                }
+            }
+        }
+        if (!midInside || !q1Inside || !q2Inside) return false;
+    }
+
+    return true;
+}
+
+static bool createBoundaryGlidePrimitives(
+    const DxfPoint& pA,
+    const DxfPoint& pB,
+    const std::vector<AnalyticalPath>& loops,
+    double maxLinkLen,
+    std::vector<PathPrimitive>& outPrimitives,
+    double& outLen)
+{
+    if (loops.empty()) return false;
+    PrimitiveAnchor aA = findPrimitiveAnchor(pA, loops);
+    PrimitiveAnchor aB = findPrimitiveAnchor(pB, loops);
+
+    if (aA.loopIdx < 0 || aA.loopIdx != aB.loopIdx || aA.dist > 0.1 || aB.dist > 0.1) {
+        return false;
+    }
+
+    const auto& loop = loops[aA.loopIdx];
+    size_t numPrims = loop.size();
+    if (numPrims == 0) return false;
+
+    // Case 1: Both points lie on the SAME primitive
+    if (aA.primIdx == aB.primIdx) {
+        const auto& prim = loop[aA.primIdx];
+        if (prim.type == PrimitiveType::LINE) {
+            double len = distPt(pA, pB);
+            if (len <= maxLinkLen) {
+                if (len > 1e-3) {
+                    outPrimitives.push_back(PathPrimitive::CreateLine(pA, pB));
+                }
+                outLen = len;
+                return true;
+            }
+        } else if (prim.type == PrimitiveType::ARC) {
+            double a1 = std::atan2(pA.y - prim.center.y, pA.x - prim.center.x);
+            double a2 = std::atan2(pB.y - prim.center.y, pB.x - prim.center.x);
+            double da = a2 - a1;
+            while (da <= -M_PI) da += 2.0 * M_PI;
+            while (da > M_PI) da -= 2.0 * M_PI;
+            bool ccw = (da > 0);
+            double arcLen = std::abs(da) * prim.radius;
+            if (arcLen <= maxLinkLen) {
+                if (arcLen > 1e-3) {
+                    outPrimitives.push_back(PathPrimitive::CreateArc(pA, pB, prim.center, prim.radius, ccw));
+                }
+                outLen = arcLen;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Case 2: Adjacent primitives on the same loop
+    int p1Idx = aA.primIdx;
+    int p2Idx = aB.primIdx;
+    if ((p1Idx + 1) % (int)numPrims == p2Idx) {
+        DxfPoint V = loop[p1Idx].endPt;
+        double len1 = distPt(pA, V);
+        double len2 = distPt(V, pB);
+        if (len1 + len2 <= maxLinkLen) {
+            if (loop[p1Idx].type == PrimitiveType::ARC) {
+                double a1 = std::atan2(pA.y - loop[p1Idx].center.y, pA.x - loop[p1Idx].center.x);
+                double a2 = std::atan2(V.y - loop[p1Idx].center.y, V.x - loop[p1Idx].center.x);
+                double da = a2 - a1;
+                while (da <= -M_PI) da += 2.0 * M_PI;
+                while (da > M_PI) da -= 2.0 * M_PI;
+                outPrimitives.push_back(PathPrimitive::CreateArc(pA, V, loop[p1Idx].center, loop[p1Idx].radius, da > 0));
+            } else {
+                outPrimitives.push_back(PathPrimitive::CreateLine(pA, V));
+            }
+            if (loop[p2Idx].type == PrimitiveType::ARC) {
+                double a1 = std::atan2(V.y - loop[p2Idx].center.y, V.x - loop[p2Idx].center.x);
+                double a2 = std::atan2(pB.y - loop[p2Idx].center.y, pB.x - loop[p2Idx].center.x);
+                double da = a2 - a1;
+                while (da <= -M_PI) da += 2.0 * M_PI;
+                while (da > M_PI) da -= 2.0 * M_PI;
+                outPrimitives.push_back(PathPrimitive::CreateArc(V, pB, loop[p2Idx].center, loop[p2Idx].radius, da > 0));
+            } else {
+                outPrimitives.push_back(PathPrimitive::CreateLine(V, pB));
+            }
+            outLen = len1 + len2;
+            return true;
+        }
+    } else if ((p2Idx + 1) % (int)numPrims == p1Idx) {
+        DxfPoint V = loop[p2Idx].endPt;
+        double len1 = distPt(pA, V);
+        double len2 = distPt(V, pB);
+        if (len1 + len2 <= maxLinkLen) {
+            if (loop[p1Idx].type == PrimitiveType::ARC) {
+                double a1 = std::atan2(pA.y - loop[p1Idx].center.y, pA.x - loop[p1Idx].center.x);
+                double a2 = std::atan2(V.y - loop[p1Idx].center.y, V.x - loop[p1Idx].center.x);
+                double da = a2 - a1;
+                while (da <= -M_PI) da += 2.0 * M_PI;
+                while (da > M_PI) da -= 2.0 * M_PI;
+                outPrimitives.push_back(PathPrimitive::CreateArc(pA, V, loop[p1Idx].center, loop[p1Idx].radius, da > 0));
+            } else {
+                outPrimitives.push_back(PathPrimitive::CreateLine(pA, V));
+            }
+            if (loop[p2Idx].type == PrimitiveType::ARC) {
+                double a1 = std::atan2(V.y - loop[p2Idx].center.y, V.x - loop[p2Idx].center.x);
+                double a2 = std::atan2(pB.y - loop[p2Idx].center.y, pB.x - loop[p2Idx].center.x);
+                double da = a2 - a1;
+                while (da <= -M_PI) da += 2.0 * M_PI;
+                while (da > M_PI) da -= 2.0 * M_PI;
+                outPrimitives.push_back(PathPrimitive::CreateArc(V, pB, loop[p2Idx].center, loop[p2Idx].radius, da > 0));
+            } else {
+                outPrimitives.push_back(PathPrimitive::CreateLine(V, pB));
+            }
+            outLen = len1 + len2;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool tryCreateLinkLocal(
+    const DxfPoint& fromPt,
+    const DxfPoint& toPt,
+    const std::vector<AnalyticalPath>& outerLoops,
+    const std::vector<AnalyticalPath>& holeLoops,
+    double maxLinkLen,
+    std::vector<PathPrimitive>& outPrimitives,
+    double& outLen)
+{
+    double dStraight = distPt(fromPt, toPt);
+    if (dStraight > maxLinkLen) return false;
+
+    // Tier A: Direct straight line
+    if (isStraightSegmentSafe(fromPt, toPt, outerLoops, holeLoops)) {
+        outPrimitives.push_back(PathPrimitive::CreateLine(fromPt, toPt));
+        outLen = dStraight;
+        return true;
+    }
+
+    // Tier B: Boundary glide along hole envelope
+    if (createBoundaryGlidePrimitives(fromPt, toPt, holeLoops, maxLinkLen, outPrimitives, outLen)) {
+        return true;
+    }
+
+    // Tier B: Boundary glide along outer envelope
+    if (createBoundaryGlidePrimitives(fromPt, toPt, outerLoops, maxLinkLen, outPrimitives, outLen)) {
+        return true;
+    }
+
+    return false;
+}
+
 std::vector<AnalyticalPath> generateFloorClearingToolpaths(
     const LevelClearingZones& zones,
     double toolDiameter,
@@ -400,12 +647,13 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
 
     double maxStepover = (stepoverPercent / 100.0) * toolDiameter;
 
-    double minTotalLength = 1e12;
+    double bestScore = 1e18;
     std::vector<AnalyticalPath> bestPaths;
 
-    for (int deg = 0; deg < 180; deg += 10) {
-        double rad = deg * M_PI / 180.0;
-        double cosA = std::cos(rad), sinA = std::sin(rad);
+    // Evaluate principal sweep axes: 0 deg (horizontal) and 90 deg (vertical)
+    for (int deg : {0, 90}) {
+        double cosA = (deg == 0) ? 1.0 : 0.0;
+        double sinA = (deg == 0) ? 0.0 : 1.0;
 
         std::vector<std::vector<PathPrimitive>> rotOuterLoops;
         rotOuterLoops.reserve(zones.allowedEnvelope.toolCenterBoundaries.size());
@@ -441,12 +689,16 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
 
         int N = std::max(1, (int)std::ceil((maxY - minY) / maxStepover));
         double actualStep = (maxY - minY) / N;
+        double maxLinkLen = 2.5 * actualStep;
+
+        auto unrot = [&](double x, double y) {
+            return DxfPoint(x * cosA - y * sinA, x * sinA + y * cosA);
+        };
 
         std::vector<ClearingCutSegment> segments;
         for (int i = 0; i < N; ++i) {
             double Y = minY + (i + 0.5) * actualStep;
 
-            // 1. Collect candidate intervals strictly inside the outer boundary
             std::vector<Interval1D> outerInv;
             for (const auto& loop : rotOuterLoops) {
                 extractLoopIntervals1D(Y, loop, outerInv);
@@ -454,17 +706,24 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
             outerInv = mergeIntervals1D(outerInv);
             if (outerInv.empty()) continue;
 
-            // 2. Collect forbidden intervals strictly inside hole boundaries
             std::vector<Interval1D> holeInv;
             for (const auto& loop : rotHoleLoops) {
                 extractLoopIntervals1D(Y, loop, holeInv);
             }
             holeInv = mergeIntervals1D(holeInv);
 
-            // 3. Exact 1D interval subtraction: (Inside Outer) AND NOT (Inside Hole)
             auto validSegs = subtractIntervals1D(outerInv, holeInv);
             for (const auto& seg : validSegs) {
-                segments.push_back({i, Y, seg.start, seg.end, false});
+                ClearingCutSegment s;
+                s.segId = (int)segments.size();
+                s.passIdx = i;
+                s.y = Y;
+                s.xStart = seg.start;
+                s.xEnd = seg.end;
+                s.worldStart = unrot(seg.start, Y);
+                s.worldEnd = unrot(seg.end, Y);
+                s.visited = false;
+                segments.push_back(s);
             }
         }
 
@@ -480,146 +739,145 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
         int passDir = 1;
         bool hasCur = false;
 
-        auto unrot = [&](double x, double y) {
-            return DxfPoint(x * cosA - y * sinA, x * sinA + y * cosA);
-        };
-
         while (visitedCount < segments.size()) {
-            int bestSegIdx = -1;
-            bool enterFromLeft = true;
-            double bestDist = 1e12;
-
             if (!hasCur) {
+                // Find unvisited segment with lowest passIdx
+                int bestStartIdx = -1;
                 for (size_t s = 0; s < segments.size(); ++s) {
-                    if (!segments[s].visited) {
-                        bestSegIdx = (int)s;
-                        enterFromLeft = true;
-                        passDir = 1;
-                        break;
+                    if (segments[s].visited) continue;
+                    if (bestStartIdx < 0 || segments[s].passIdx < segments[bestStartIdx].passIdx ||
+                        (segments[s].passIdx == segments[bestStartIdx].passIdx && segments[s].xStart < segments[bestStartIdx].xStart)) {
+                        bestStartIdx = (int)s;
                     }
                 }
-            } else {
-                int targetPass = curPass + passDir;
+                if (bestStartIdx < 0) break;
+
+                auto& seg = segments[bestStartIdx];
+                seg.visited = true;
+                visitedCount++;
+
+                PathPrimitive cutPrim = PathPrimitive::CreateLine(seg.worldStart, seg.worldEnd);
+                currentPath.push_back(cutPrim);
+                totalCutLen += distPt(seg.worldStart, seg.worldEnd);
+
+                curPt = seg.worldEnd;
+                curPass = seg.passIdx;
+                passDir = 1;
+                hasCur = true;
+                continue;
+            }
+
+            // Look for best adjacent pass segment to continue the zig-zag ribbon
+            int bestNextIdx = -1;
+            bool enterLeft = true;
+            std::vector<PathPrimitive> bestLinkPrims;
+            double bestLinkDist = 1e12;
+
+            int targetPass = curPass + passDir;
+            for (size_t s = 0; s < segments.size(); ++s) {
+                if (segments[s].visited || segments[s].passIdx != targetPass) continue;
+
+                // Try entering from worldStart
+                std::vector<PathPrimitive> linkL;
+                double lenL = 0.0;
+                if (tryCreateLinkLocal(curPt, segments[s].worldStart,
+                                       zones.allowedEnvelope.toolCenterBoundaries,
+                                       zones.allowedEnvelope.toolCenterHoleBoundaries,
+                                       maxLinkLen, linkL, lenL)) {
+                    if (lenL < bestLinkDist) {
+                        bestLinkDist = lenL;
+                        bestNextIdx = (int)s;
+                        enterLeft = true;
+                        bestLinkPrims = linkL;
+                    }
+                }
+
+                // Try entering from worldEnd
+                std::vector<PathPrimitive> linkR;
+                double lenR = 0.0;
+                if (tryCreateLinkLocal(curPt, segments[s].worldEnd,
+                                       zones.allowedEnvelope.toolCenterBoundaries,
+                                       zones.allowedEnvelope.toolCenterHoleBoundaries,
+                                       maxLinkLen, linkR, lenR)) {
+                    if (lenR < bestLinkDist) {
+                        bestLinkDist = lenR;
+                        bestNextIdx = (int)s;
+                        enterLeft = false;
+                        bestLinkPrims = linkR;
+                    }
+                }
+            }
+
+            // If not found in passDir, try opposite direction (passDir = -passDir)
+            if (bestNextIdx < 0) {
+                targetPass = curPass - passDir;
                 for (size_t s = 0; s < segments.size(); ++s) {
                     if (segments[s].visited || segments[s].passIdx != targetPass) continue;
-                    DxfPoint pL(segments[s].xStart, segments[s].y);
-                    DxfPoint pR(segments[s].xEnd, segments[s].y);
-                    double dL = distPt(curPt, pL);
-                    double dR = distPt(curPt, pR);
-                    if (dL < bestDist) { bestDist = dL; bestSegIdx = (int)s; enterFromLeft = true; }
-                    if (dR < bestDist) { bestDist = dR; bestSegIdx = (int)s; enterFromLeft = false; }
-                }
 
-                if (bestSegIdx < 0) {
-                    targetPass = curPass - passDir;
-                    for (size_t s = 0; s < segments.size(); ++s) {
-                        if (segments[s].visited || segments[s].passIdx != targetPass) continue;
-                        DxfPoint pL(segments[s].xStart, segments[s].y);
-                        DxfPoint pR(segments[s].xEnd, segments[s].y);
-                        double dL = distPt(curPt, pL);
-                        double dR = distPt(curPt, pR);
-                        if (dL < bestDist) { bestDist = dL; bestSegIdx = (int)s; enterFromLeft = true; }
-                        if (dR < bestDist) { bestDist = dR; bestSegIdx = (int)s; enterFromLeft = false; }
+                    std::vector<PathPrimitive> linkL;
+                    double lenL = 0.0;
+                    if (tryCreateLinkLocal(curPt, segments[s].worldStart,
+                                           zones.allowedEnvelope.toolCenterBoundaries,
+                                           zones.allowedEnvelope.toolCenterHoleBoundaries,
+                                           maxLinkLen, linkL, lenL)) {
+                        if (lenL < bestLinkDist) {
+                            bestLinkDist = lenL;
+                            bestNextIdx = (int)s;
+                            enterLeft = true;
+                            bestLinkPrims = linkL;
+                        }
                     }
-                    if (bestSegIdx >= 0) passDir = -passDir;
-                }
 
-                if (bestSegIdx < 0) {
-                    for (size_t s = 0; s < segments.size(); ++s) {
-                        if (segments[s].visited) continue;
-                        DxfPoint pL(segments[s].xStart, segments[s].y);
-                        DxfPoint pR(segments[s].xEnd, segments[s].y);
-                        double dL = distPt(curPt, pL);
-                        double dR = distPt(curPt, pR);
-                        if (dL < bestDist) { bestDist = dL; bestSegIdx = (int)s; enterFromLeft = true; }
-                        if (dR < bestDist) { bestDist = dR; bestSegIdx = (int)s; enterFromLeft = false; }
+                    std::vector<PathPrimitive> linkR;
+                    double lenR = 0.0;
+                    if (tryCreateLinkLocal(curPt, segments[s].worldEnd,
+                                           zones.allowedEnvelope.toolCenterBoundaries,
+                                           zones.allowedEnvelope.toolCenterHoleBoundaries,
+                                           maxLinkLen, linkR, lenR)) {
+                        if (lenR < bestLinkDist) {
+                            bestLinkDist = lenR;
+                            bestNextIdx = (int)s;
+                            enterLeft = false;
+                            bestLinkPrims = linkR;
+                        }
                     }
-                    passDir = 1;
                 }
+                if (bestNextIdx >= 0) passDir = -passDir;
             }
 
-            if (bestSegIdx < 0) break;
+            if (bestNextIdx >= 0) {
+                auto& seg = segments[bestNextIdx];
+                seg.visited = true;
+                visitedCount++;
 
-            auto& seg = segments[bestSegIdx];
-            seg.visited = true;
-            visitedCount++;
-
-            DxfPoint entryPt = enterFromLeft ? DxfPoint(seg.xStart, seg.y) : DxfPoint(seg.xEnd, seg.y);
-            DxfPoint exitPt  = enterFromLeft ? DxfPoint(seg.xEnd, seg.y)   : DxfPoint(seg.xStart, seg.y);
-
-            if (hasCur) {
-                double dLink = distPt(curPt, entryPt);
-                totalLinkLen += dLink;
-                bool canLink = (dLink <= 2.5 * actualStep && std::abs(seg.passIdx - curPass) == 1);
-                if (canLink) {
-                    PathPrimitive linkPrim;
-                    linkPrim.type = PrimitiveType::LINE;
-                    linkPrim.startPt = unrot(curPt.x, curPt.y);
-                    linkPrim.endPt = unrot(entryPt.x, entryPt.y);
-
-                    // Validate link does not cross or enter any allowedEnvelope hole for tool center
-                    for (const auto& holeLoop : zones.allowedEnvelope.toolCenterHoleBoundaries) {
-                        DxfPoint midPt((linkPrim.startPt.x + linkPrim.endPt.x) * 0.5,
-                                       (linkPrim.startPt.y + linkPrim.endPt.y) * 0.5);
-                        if (isPointInsideAnalyticalPath(midPt, holeLoop)) {
-                            canLink = false;
-                            break;
-                        }
-                        DxfPoint pt1((3.0 * linkPrim.startPt.x + linkPrim.endPt.x) * 0.25,
-                                     (3.0 * linkPrim.startPt.y + linkPrim.endPt.y) * 0.25);
-                        if (isPointInsideAnalyticalPath(pt1, holeLoop)) {
-                            canLink = false;
-                            break;
-                        }
-                        DxfPoint pt2((linkPrim.startPt.x + 3.0 * linkPrim.endPt.x) * 0.25,
-                                     (linkPrim.startPt.y + 3.0 * linkPrim.endPt.y) * 0.25);
-                        if (isPointInsideAnalyticalPath(pt2, holeLoop)) {
-                            canLink = false;
-                            break;
-                        }
-                        for (const auto& holePrim : holeLoop) {
-                            DxfPoint interPt;
-                            if (findPrimitiveIntersectionBounded(linkPrim, holePrim, interPt)) {
-                                double dStart = distPt(interPt, linkPrim.startPt);
-                                double dEnd = distPt(interPt, linkPrim.endPt);
-                                if (dStart > 1e-3 && dEnd > 1e-3) {
-                                    canLink = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!canLink) break;
-                    }
-
-                    if (canLink) {
-                        currentPath.push_back(linkPrim);
-                    } else {
-                        if (!currentPath.empty()) paths.push_back(currentPath);
-                        currentPath.clear();
-                    }
-                } else {
-                    if (!currentPath.empty()) paths.push_back(currentPath);
-                    currentPath.clear();
+                for (const auto& lp : bestLinkPrims) {
+                    currentPath.push_back(lp);
                 }
+                totalLinkLen += bestLinkDist;
+
+                DxfPoint entryPt = enterLeft ? seg.worldStart : seg.worldEnd;
+                DxfPoint exitPt  = enterLeft ? seg.worldEnd   : seg.worldStart;
+
+                PathPrimitive cutPrim = PathPrimitive::CreateLine(entryPt, exitPt);
+                currentPath.push_back(cutPrim);
+                totalCutLen += distPt(entryPt, exitPt);
+
+                curPt = exitPt;
+                curPass = seg.passIdx;
+            } else {
+                // Tier C: End of current branch. Break chain cleanly and take safe Z air-jump
+                if (!currentPath.empty()) paths.push_back(currentPath);
+                currentPath.clear();
+                hasCur = false;
             }
-
-            PathPrimitive cutPrim;
-            cutPrim.type = PrimitiveType::LINE;
-            cutPrim.startPt = unrot(entryPt.x, entryPt.y);
-            cutPrim.endPt = unrot(exitPt.x, exitPt.y);
-            currentPath.push_back(cutPrim);
-
-            totalCutLen += distPt(entryPt, exitPt);
-            curPt = exitPt;
-            curPass = seg.passIdx;
-            hasCur = true;
         }
 
         if (!currentPath.empty()) paths.push_back(currentPath);
 
-        double totalLen = totalCutLen + totalLinkLen;
-        if (totalLen < minTotalLength) {
-            minTotalLength = totalLen;
+        // Score: primary goal is minimal chain breaks (retracts), secondary is minimal travel
+        double score = paths.size() * 1e6 + (totalCutLen + totalLinkLen);
+        if (score < bestScore) {
+            bestScore = score;
             bestPaths = paths;
         }
     }
