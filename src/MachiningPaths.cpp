@@ -1,6 +1,8 @@
 #include "MachiningPaths.h"
 #include <cmath>
 #include <algorithm>
+#include <fstream>
+#include <cstdio>
 
 LevelMachiningToolpaths computeLevelMachiningToolpaths(
     const DxfModel& model,
@@ -9,11 +11,19 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
     double toolDiameter,
     double bossAvoidancePercent,
     double overcutPercent,
-    double stepoverPercent)
+    double stepoverPercent,
+    double rampAngle,
+    double feedXY,
+    double feedZ,
+    double safeZ,
+    double topHeight)
 {
     LevelMachiningToolpaths result;
     result.levelIndex = levelPaths.levelIndex;
-    result.depth = levelPaths.depth;
+    double floorZ = (levelPaths.material && levelPaths.material->shape)
+                        ? levelPaths.material->shape->depth
+                        : levelPaths.depth;
+    result.depth = floorZ;
     result.belowShapeId = levelPaths.belowShapeId;
 
     double toolRadius = toolDiameter * 0.5;
@@ -235,6 +245,20 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
 
     // 4. Generate continuous zig-zag floor clearing toolpaths covering requiredCoverage
     result.infillToolPaths = generateFloorClearingToolpaths(result.clearingZones, toolDiameter, stepoverPercent);
+
+    // 5. Sequence and link toolpaths (stay-down transit and ramped air jumps)
+    double bandTopZ = (levelPaths.depth > floorZ + 1e-4) ? std::min(topHeight, levelPaths.depth) : topHeight;
+    result.connectedToolpath = sequenceAndLinkLevelToolpaths(
+        result.infillToolPaths,
+        result.bossToolpaths,
+        result.clearingZones,
+        toolDiameter,
+        rampAngle,
+        feedXY,
+        feedZ,
+        safeZ,
+        bandTopZ,
+        result.depth);
 
     return result;
 }
@@ -494,50 +518,52 @@ static bool isStraightSegmentSafe(
     const std::vector<AnalyticalPath>& outerLoops,
     const std::vector<AnalyticalPath>& holeLoops)
 {
+    double d = distPt(pA, pB);
+    if (d < 1e-6) return true;
     PathPrimitive segPrim = PathPrimitive::CreateLine(pA, pB);
 
-    // 1. Hole penetration check
+    // 1. Analytical hole penetration check (obstacles / islands)
     for (const auto& holeLoop : holeLoops) {
-        DxfPoint midPt((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5);
-        if (isPointInsideAnalyticalPath(midPt, holeLoop)) return false;
-
-        DxfPoint q1((3.0 * pA.x + pB.x) * 0.25, (3.0 * pA.y + pB.y) * 0.25);
-        if (isPointInsideAnalyticalPath(q1, holeLoop)) return false;
-
-        DxfPoint q2((pA.x + 3.0 * pB.x) * 0.25, (pA.y + 3.0 * pB.y) * 0.25);
-        if (isPointInsideAnalyticalPath(q2, holeLoop)) return false;
-
         for (const auto& holePrim : holeLoop) {
-            DxfPoint interPt;
-            if (findPrimitiveIntersectionBounded(segPrim, holePrim, interPt)) {
-                double d1 = distPt(interPt, pA);
-                double d2 = distPt(interPt, pB);
-                if (d1 > 1e-3 && d2 > 1e-3) return false;
+            auto inters = intersectPrimitivesAll(segPrim, holePrim);
+            for (const auto& inter : inters) {
+                if (inter.t1 > 1e-3 && inter.t1 < 1.0 - 1e-3) {
+                    return false; // Crosses obstacle interior
+                }
             }
         }
     }
 
-    // 2. Outer boundary confinement check
-    if (!outerLoops.empty()) {
-        DxfPoint midPt((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5);
-        DxfPoint q1((3.0 * pA.x + pB.x) * 0.25, (3.0 * pA.y + pB.y) * 0.25);
-        DxfPoint q2((pA.x + 3.0 * pB.x) * 0.25, (pA.y + 3.0 * pB.y) * 0.25);
-
-        bool midInside = false, q1Inside = false, q2Inside = false;
-        for (const auto& outLoop : outerLoops) {
-            if (!midInside && isPointInsideAnalyticalPath(midPt, outLoop)) midInside = true;
-            if (!q1Inside && isPointInsideAnalyticalPath(q1, outLoop)) q1Inside = true;
-            if (!q2Inside && isPointInsideAnalyticalPath(q2, outLoop)) q2Inside = true;
-            for (const auto& outPrim : outLoop) {
-                DxfPoint interPt;
-                if (findPrimitiveIntersectionBounded(segPrim, outPrim, interPt)) {
-                    double d1 = distPt(interPt, pA);
-                    double d2 = distPt(interPt, pB);
-                    if (d1 > 1e-3 && d2 > 1e-3) return false;
+    // 2. Analytical outer boundary confinement check
+    for (const auto& outLoop : outerLoops) {
+        for (const auto& outPrim : outLoop) {
+            auto inters = intersectPrimitivesAll(segPrim, outPrim);
+            for (const auto& inter : inters) {
+                if (inter.t1 > 1e-3 && inter.t1 < 1.0 - 1e-3) {
+                    return false; // Crosses outer envelope
                 }
             }
         }
-        if (!midInside || !q1Inside || !q2Inside) return false;
+    }
+
+    // 3. Exact analytical midpoint check
+    // By Jordan curve theorem, zero boundary intersections in (0, 1) guarantees
+    // the entire open segment lies completely on one side of all boundaries.
+    DxfPoint midPt((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5);
+
+    for (const auto& holeLoop : holeLoops) {
+        if (isPointInsideAnalyticalPath(midPt, holeLoop)) return false;
+    }
+
+    if (!outerLoops.empty()) {
+        bool insideOuter = false;
+        for (const auto& outLoop : outerLoops) {
+            if (isPointInsideAnalyticalPath(midPt, outLoop)) {
+                insideOuter = true;
+                break;
+            }
+        }
+        if (!insideOuter) return false;
     }
 
     return true;
@@ -1326,6 +1352,631 @@ std::vector<AnalyticalPath> generateFloorClearingToolpaths(
     }
 
     return bestPaths;
+}
+
+AnalyticalPath invertAnalyticalPath(const AnalyticalPath& path) {
+    if (path.empty()) return path;
+    AnalyticalPath rev = path;
+    std::reverse(rev.begin(), rev.end());
+    for (auto& prim : rev) {
+        std::swap(prim.startPt, prim.endPt);
+        if (prim.type == PrimitiveType::ARC) {
+            prim.isCCW = !prim.isCCW;
+        }
+        if (prim.hasEndSpur) {
+            prim.hasEndSpur = false;
+        }
+    }
+    return rev;
+}
+
+static void generateRampMovesAlongPath(
+    const AnalyticalPath& path,
+    double zStart,
+    double zFloor,
+    double rampAngleDeg,
+    double feedXY,
+    double feedZ,
+    std::vector<MachiningMovePrimitive>& outMoves,
+    DxfPoint& outFinalPos)
+{
+    if (path.empty()) return;
+
+    double totalLen = 0.0;
+    for (const auto& prim : path) {
+        totalLen += primitiveLength(prim);
+    }
+
+    if (totalLen < 1e-6) {
+        outFinalPos = path[0].startPt;
+        return;
+    }
+
+    double deltaZ = zStart - zFloor;
+    if (deltaZ <= 1e-4) {
+        // Already at or below floor: cut flat
+        for (const auto& prim : path) {
+            MachiningMovePrimitive m;
+            m.motionType = ToolpathMotionType::CUTTING;
+            m.primitive = prim;
+            m.startZ = zFloor;
+            m.endZ = zFloor;
+            m.feedrate = feedXY;
+            outMoves.push_back(m);
+        }
+        outFinalPos = path.back().endPt;
+        return;
+    }
+
+    double thetaRad = std::max(0.1, std::min(89.9, rampAngleDeg)) * (M_PI / 180.0);
+    double fRamp = (rampAngleDeg > 45.0) ? feedZ : std::min(feedXY, feedZ / std::sin(thetaRad));
+    double lRamp = deltaZ / std::tan(thetaRad);
+
+    if (totalLen >= lRamp) {
+        // Case A: Ramp-Along-Path (reaches floor within this single stroke)
+        double cumDist = 0.0;
+        for (size_t i = 0; i < path.size(); ++i) {
+            const auto& prim = path[i];
+            double pLen = primitiveLength(prim);
+            if (pLen < 1e-6) continue;
+
+            double dStart = cumDist;
+            double dEnd = cumDist + pLen;
+
+            if (dEnd <= lRamp + 1e-6) {
+                // Entire primitive descends
+                double z1 = zStart - (dStart / lRamp) * deltaZ;
+                double z2 = zStart - (dEnd / lRamp) * deltaZ;
+                MachiningMovePrimitive m;
+                m.motionType = ToolpathMotionType::RAMP_DESCENT;
+                m.primitive = prim;
+                m.startZ = z1;
+                m.endZ = z2;
+                m.feedrate = fRamp;
+                outMoves.push_back(m);
+            } else if (dStart < lRamp - 1e-6) {
+                // Primitive contains the split point
+                double dInPrim = lRamp - dStart;
+                double tSplit = std::max(0.0, std::min(1.0, dInPrim / pLen));
+                DxfPoint splitPt;
+                PathPrimitive rampPart, flatPart;
+
+                if (prim.type == PrimitiveType::LINE) {
+                    splitPt = DxfPoint(prim.startPt.x + tSplit * (prim.endPt.x - prim.startPt.x),
+                                       prim.startPt.y + tSplit * (prim.endPt.y - prim.startPt.y));
+                    rampPart = PathPrimitive::CreateLine(prim.startPt, splitPt);
+                    flatPart = PathPrimitive::CreateLine(splitPt, prim.endPt);
+                } else {
+                    double a1 = std::atan2(prim.startPt.y - prim.center.y, prim.startPt.x - prim.center.x);
+                    double a2 = std::atan2(prim.endPt.y - prim.center.y, prim.endPt.x - prim.center.x);
+                    double da = prim.isCCW ? (a2 - a1) : (a1 - a2);
+                    while (da <= 0.0) da += 2.0 * M_PI;
+                    while (da > 2.0 * M_PI) da -= 2.0 * M_PI;
+                    double aSplit = prim.isCCW ? (a1 + da * tSplit) : (a1 - da * tSplit);
+                    splitPt = DxfPoint(prim.center.x + prim.radius * std::cos(aSplit),
+                                       prim.center.y + prim.radius * std::sin(aSplit));
+                    rampPart = PathPrimitive::CreateArc(prim.startPt, splitPt, prim.center, prim.radius, prim.isCCW);
+                    flatPart = PathPrimitive::CreateArc(splitPt, prim.endPt, prim.center, prim.radius, prim.isCCW);
+                }
+
+                double z1 = zStart - (dStart / lRamp) * deltaZ;
+                MachiningMovePrimitive mRamp;
+                mRamp.motionType = ToolpathMotionType::RAMP_DESCENT;
+                mRamp.primitive = rampPart;
+                mRamp.startZ = z1;
+                mRamp.endZ = zFloor;
+                mRamp.feedrate = fRamp;
+                outMoves.push_back(mRamp);
+
+                MachiningMovePrimitive mFlat;
+                mFlat.motionType = ToolpathMotionType::CUTTING;
+                mFlat.primitive = flatPart;
+                mFlat.startZ = zFloor;
+                mFlat.endZ = zFloor;
+                mFlat.feedrate = feedXY;
+                outMoves.push_back(mFlat);
+            } else {
+                // Entirely after floor is reached: flat cutting at floor Z
+                MachiningMovePrimitive mFlat;
+                mFlat.motionType = ToolpathMotionType::CUTTING;
+                mFlat.primitive = prim;
+                mFlat.startZ = zFloor;
+                mFlat.endZ = zFloor;
+                mFlat.feedrate = feedXY;
+                outMoves.push_back(mFlat);
+            }
+            cumDist += pLen;
+        }
+        outFinalPos = path.back().endPt;
+    } else {
+        // Case B: Zig-Zag Ramp (path too short to reach floor in one stroke)
+        double dzPass = totalLen * std::tan(thetaRad);
+        double zCur = zStart;
+        AnalyticalPath pathFwd = path;
+        AnalyticalPath pathRev = invertAnalyticalPath(path);
+        bool forward = true;
+
+        while (zCur - zFloor > 1e-4) {
+            double zNext = zCur - dzPass;
+            const auto& curP = forward ? pathFwd : pathRev;
+
+            if (zNext > zFloor + 1e-4) {
+                double dz = zCur - zNext;
+                double cDist = 0.0;
+                for (const auto& prim : curP) {
+                    double pLen = primitiveLength(prim);
+                    if (pLen < 1e-6) continue;
+                    double z1 = zCur - (cDist / totalLen) * dz;
+                    double z2 = zCur - ((cDist + pLen) / totalLen) * dz;
+                    MachiningMovePrimitive m;
+                    m.motionType = ToolpathMotionType::RAMP_DESCENT;
+                    m.primitive = prim;
+                    m.startZ = z1;
+                    m.endZ = z2;
+                    m.feedrate = fRamp;
+                    outMoves.push_back(m);
+                    cDist += pLen;
+                }
+                zCur = zNext;
+                forward = !forward;
+            } else {
+                // Reaches floor mid-pass
+                double dz = zCur - zFloor;
+                double dToFloor = dz / std::tan(thetaRad);
+                double cDist = 0.0;
+
+                for (const auto& prim : curP) {
+                    double pLen = primitiveLength(prim);
+                    if (pLen < 1e-6) continue;
+                    double dStart = cDist;
+                    double dEnd = cDist + pLen;
+
+                    if (dEnd <= dToFloor + 1e-6) {
+                        double z1 = zCur - (dStart / dToFloor) * dz;
+                        double z2 = zCur - (dEnd / dToFloor) * dz;
+                        MachiningMovePrimitive m;
+                        m.motionType = ToolpathMotionType::RAMP_DESCENT;
+                        m.primitive = prim;
+                        m.startZ = z1;
+                        m.endZ = z2;
+                        m.feedrate = fRamp;
+                        outMoves.push_back(m);
+                    } else if (dStart < dToFloor - 1e-6) {
+                        double dInPrim = dToFloor - dStart;
+                        double tSplit = std::max(0.0, std::min(1.0, dInPrim / pLen));
+                        DxfPoint splitPt;
+                        PathPrimitive rampPart, flatPart;
+
+                        if (prim.type == PrimitiveType::LINE) {
+                            splitPt = DxfPoint(prim.startPt.x + tSplit * (prim.endPt.x - prim.startPt.x),
+                                               prim.startPt.y + tSplit * (prim.endPt.y - prim.startPt.y));
+                            rampPart = PathPrimitive::CreateLine(prim.startPt, splitPt);
+                            flatPart = PathPrimitive::CreateLine(splitPt, prim.endPt);
+                        } else {
+                            double a1 = std::atan2(prim.startPt.y - prim.center.y, prim.startPt.x - prim.center.x);
+                            double a2 = std::atan2(prim.endPt.y - prim.center.y, prim.endPt.x - prim.center.x);
+                            double da = prim.isCCW ? (a2 - a1) : (a1 - a2);
+                            while (da <= 0.0) da += 2.0 * M_PI;
+                            while (da > 2.0 * M_PI) da -= 2.0 * M_PI;
+                            double aSplit = prim.isCCW ? (a1 + da * tSplit) : (a1 - da * tSplit);
+                            splitPt = DxfPoint(prim.center.x + prim.radius * std::cos(aSplit),
+                                               prim.center.y + prim.radius * std::sin(aSplit));
+                            rampPart = PathPrimitive::CreateArc(prim.startPt, splitPt, prim.center, prim.radius, prim.isCCW);
+                            flatPart = PathPrimitive::CreateArc(splitPt, prim.endPt, prim.center, prim.radius, prim.isCCW);
+                        }
+
+                        double z1 = zCur - (dStart / dToFloor) * dz;
+                        MachiningMovePrimitive mRamp;
+                        mRamp.motionType = ToolpathMotionType::RAMP_DESCENT;
+                        mRamp.primitive = rampPart;
+                        mRamp.startZ = z1;
+                        mRamp.endZ = zFloor;
+                        mRamp.feedrate = fRamp;
+                        outMoves.push_back(mRamp);
+
+                        MachiningMovePrimitive mFlat;
+                        mFlat.motionType = ToolpathMotionType::CUTTING;
+                        mFlat.primitive = flatPart;
+                        mFlat.startZ = zFloor;
+                        mFlat.endZ = zFloor;
+                        mFlat.feedrate = feedXY;
+                        outMoves.push_back(mFlat);
+                    } else {
+                        MachiningMovePrimitive mFlat;
+                        mFlat.motionType = ToolpathMotionType::CUTTING;
+                        mFlat.primitive = prim;
+                        mFlat.startZ = zFloor;
+                        mFlat.endZ = zFloor;
+                        mFlat.feedrate = feedXY;
+                        outMoves.push_back(mFlat);
+                    }
+                    cDist += pLen;
+                }
+                zCur = zFloor;
+
+                // If ended in reverse direction, execute one final forward pass at floor Z to arrive at stroke end
+                if (!forward) {
+                    for (const auto& prim : pathFwd) {
+                        MachiningMovePrimitive mFlat;
+                        mFlat.motionType = ToolpathMotionType::CUTTING;
+                        mFlat.primitive = prim;
+                        mFlat.startZ = zFloor;
+                        mFlat.endZ = zFloor;
+                        mFlat.feedrate = feedXY;
+                        outMoves.push_back(mFlat);
+                    }
+                }
+                break;
+            }
+        }
+        outFinalPos = path.back().endPt;
+    }
+}
+
+ConnectedLevelToolpath sequenceAndLinkLevelToolpaths(
+    const std::vector<AnalyticalPath>& infillPaths,
+    const std::vector<AnalyticalPath>& bossPaths,
+    const LevelClearingZones& zones,
+    double toolDiameter,
+    double rampAngleDeg,
+    double feedXY,
+    double feedZ,
+    double safeZ,
+    double topHeight,
+    double floorZ)
+{
+    ConnectedLevelToolpath result;
+    result.floorZ = floorZ;
+
+    if (infillPaths.empty() && bossPaths.empty()) return result;
+
+    double dMax = 4.0 * toolDiameter;
+    double lMax = 6.0 * toolDiameter;
+    double zRetract = topHeight + safeZ;
+
+    // Filter non-empty infill paths
+    std::vector<AnalyticalPath> pool;
+    for (const auto& p : infillPaths) {
+        if (!p.empty()) pool.push_back(p);
+    }
+
+    std::vector<bool> visited(pool.size(), false);
+    size_t visitedCount = 0;
+    DxfPoint curPos(0, 0);
+    bool hasCurPos = false;
+
+    while (visitedCount < pool.size()) {
+        if (!hasCurPos) {
+            // First path: choose the one closest to (0,0) or with lowest Y
+            int bestIdx = -1;
+            double bestMetric = 1e18;
+            for (size_t i = 0; i < pool.size(); ++i) {
+                if (visited[i]) continue;
+                double m = pool[i].front().startPt.y * 1000.0 + pool[i].front().startPt.x;
+                if (m < bestMetric) {
+                    bestMetric = m;
+                    bestIdx = (int)i;
+                }
+            }
+            if (bestIdx < 0) break;
+
+            visited[bestIdx] = true;
+            visitedCount++;
+            const auto& firstPath = pool[bestIdx];
+
+            DxfPoint entryPt = firstPath.front().startPt;
+            result.startPosition = entryPt;
+
+            // Retract lift / Air rapid to above entry point
+            MachiningMovePrimitive lift;
+            lift.motionType = ToolpathMotionType::RETRACT_LIFT;
+            lift.primitive = PathPrimitive::CreateLine(entryPt, entryPt);
+            lift.startZ = zRetract;
+            lift.endZ = zRetract;
+            lift.feedrate = 0.0;
+            result.moves.push_back(lift);
+
+            MachiningMovePrimitive rapid;
+            rapid.motionType = ToolpathMotionType::AIR_RAPID;
+            rapid.primitive = PathPrimitive::CreateLine(entryPt, entryPt);
+            rapid.startZ = zRetract;
+            rapid.endZ = zRetract;
+            rapid.feedrate = 0.0;
+            result.moves.push_back(rapid);
+
+            // Execute ramp descent along first stroke
+            DxfPoint finalPos = entryPt;
+            generateRampMovesAlongPath(firstPath, topHeight, floorZ, rampAngleDeg, feedXY, feedZ, result.moves, finalPos);
+
+            curPos = finalPos;
+            hasCurPos = true;
+            continue;
+        }
+
+        // Greedy nearest-neighbor search with bidirectional flipping
+        int bestIdx = -1;
+        bool invert = false;
+        double bestDist = 1e18;
+
+        for (size_t i = 0; i < pool.size(); ++i) {
+            if (visited[i]) continue;
+            double dStart = distPt(curPos, pool[i].front().startPt);
+            double dEnd   = distPt(curPos, pool[i].back().endPt);
+            if (dStart < bestDist) {
+                bestDist = dStart;
+                bestIdx = (int)i;
+                invert = false;
+            }
+            if (dEnd < bestDist) {
+                bestDist = dEnd;
+                bestIdx = (int)i;
+                invert = true;
+            }
+        }
+        if (bestIdx < 0) break;
+
+        visited[bestIdx] = true;
+        visitedCount++;
+
+        AnalyticalPath nextPath = invert ? invertAnalyticalPath(pool[bestIdx]) : pool[bestIdx];
+        DxfPoint nextEntry = nextPath.front().startPt;
+
+        // Try Tier 1: Direct straight stay-down
+        bool linked = false;
+        double dDirect = distPt(curPos, nextEntry);
+        if (dDirect <= dMax) {
+            if (isStraightSegmentSafe(curPos, nextEntry,
+                                      zones.allowedEnvelope.toolCenterBoundaries,
+                                      zones.allowedEnvelope.toolCenterHoleBoundaries)) {
+                if (dDirect > 1e-4) {
+                    MachiningMovePrimitive m;
+                    m.motionType = ToolpathMotionType::STAY_DOWN_TRANSIT;
+                    m.primitive = PathPrimitive::CreateLine(curPos, nextEntry);
+                    m.startZ = floorZ;
+                    m.endZ = floorZ;
+                    m.feedrate = feedXY;
+                    result.moves.push_back(m);
+                }
+                // Next path is cut at flat floor depth
+                for (const auto& prim : nextPath) {
+                    MachiningMovePrimitive m;
+                    m.motionType = ToolpathMotionType::CUTTING;
+                    m.primitive = prim;
+                    m.startZ = floorZ;
+                    m.endZ = floorZ;
+                    m.feedrate = feedXY;
+                    result.moves.push_back(m);
+                }
+                curPos = nextPath.back().endPt;
+                linked = true;
+            }
+        }
+
+        // Try Tier 2: Boundary glide stay-down
+        if (!linked) {
+            std::vector<PathPrimitive> glidePrims;
+            double glideLen = 0.0;
+            // Check hole boundaries first, then outer boundaries
+            if (createBoundaryGlidePrimitives(curPos, nextEntry, zones.allowedEnvelope.toolCenterHoleBoundaries, lMax, glidePrims, glideLen) ||
+                createBoundaryGlidePrimitives(curPos, nextEntry, zones.allowedEnvelope.toolCenterBoundaries, lMax, glidePrims, glideLen)) {
+                for (const auto& gp : glidePrims) {
+                    MachiningMovePrimitive m;
+                    m.motionType = ToolpathMotionType::STAY_DOWN_TRANSIT;
+                    m.primitive = gp;
+                    m.startZ = floorZ;
+                    m.endZ = floorZ;
+                    m.feedrate = feedXY;
+                    result.moves.push_back(m);
+                }
+                for (const auto& prim : nextPath) {
+                    MachiningMovePrimitive m;
+                    m.motionType = ToolpathMotionType::CUTTING;
+                    m.primitive = prim;
+                    m.startZ = floorZ;
+                    m.endZ = floorZ;
+                    m.feedrate = feedXY;
+                    result.moves.push_back(m);
+                }
+                curPos = nextPath.back().endPt;
+                linked = true;
+            }
+        }
+
+        // Tier 3: Safe-Z Air Retract with Ramped Descent
+        if (!linked) {
+            // Lift
+            MachiningMovePrimitive lift;
+            lift.motionType = ToolpathMotionType::RETRACT_LIFT;
+            lift.primitive = PathPrimitive::CreateLine(curPos, curPos);
+            lift.startZ = floorZ;
+            lift.endZ = zRetract;
+            lift.feedrate = 0.0;
+            result.moves.push_back(lift);
+
+            // Air rapid directly to nextEntry at safe Z
+            MachiningMovePrimitive rapid;
+            rapid.motionType = ToolpathMotionType::AIR_RAPID;
+            rapid.primitive = PathPrimitive::CreateLine(curPos, nextEntry);
+            rapid.startZ = zRetract;
+            rapid.endZ = zRetract;
+            rapid.feedrate = 0.0;
+            result.moves.push_back(rapid);
+
+            // Ramp down along the next path
+            DxfPoint finalPos = nextEntry;
+            generateRampMovesAlongPath(nextPath, topHeight, floorZ, rampAngleDeg, feedXY, feedZ, result.moves, finalPos);
+            curPos = finalPos;
+        }
+    }
+
+    // Now append boss wall finish paths (bossPaths)
+    for (const auto& bp : bossPaths) {
+        if (bp.empty()) continue;
+        DxfPoint bEntry = bp.front().startPt;
+        bool bLinked = false;
+
+        if (hasCurPos) {
+            double dDirect = distPt(curPos, bEntry);
+            if (dDirect <= dMax && isStraightSegmentSafe(curPos, bEntry,
+                                                        zones.allowedEnvelope.toolCenterBoundaries,
+                                                        zones.allowedEnvelope.toolCenterHoleBoundaries)) {
+                if (dDirect > 1e-4) {
+                    MachiningMovePrimitive m;
+                    m.motionType = ToolpathMotionType::STAY_DOWN_TRANSIT;
+                    m.primitive = PathPrimitive::CreateLine(curPos, bEntry);
+                    m.startZ = floorZ;
+                    m.endZ = floorZ;
+                    m.feedrate = feedXY;
+                    result.moves.push_back(m);
+                }
+                bLinked = true;
+            } else {
+                std::vector<PathPrimitive> glidePrims;
+                double glideLen = 0.0;
+                if (createBoundaryGlidePrimitives(curPos, bEntry, zones.allowedEnvelope.toolCenterHoleBoundaries, lMax, glidePrims, glideLen) ||
+                    createBoundaryGlidePrimitives(curPos, bEntry, zones.allowedEnvelope.toolCenterBoundaries, lMax, glidePrims, glideLen)) {
+                    for (const auto& gp : glidePrims) {
+                        MachiningMovePrimitive m;
+                        m.motionType = ToolpathMotionType::STAY_DOWN_TRANSIT;
+                        m.primitive = gp;
+                        m.startZ = floorZ;
+                        m.endZ = floorZ;
+                        m.feedrate = feedXY;
+                        result.moves.push_back(m);
+                    }
+                    bLinked = true;
+                }
+            }
+        }
+
+        if (!bLinked) {
+            if (hasCurPos) {
+                MachiningMovePrimitive lift;
+                lift.motionType = ToolpathMotionType::RETRACT_LIFT;
+                lift.primitive = PathPrimitive::CreateLine(curPos, curPos);
+                lift.startZ = floorZ;
+                lift.endZ = zRetract;
+                lift.feedrate = 0.0;
+                result.moves.push_back(lift);
+            }
+            MachiningMovePrimitive rapid;
+            rapid.motionType = ToolpathMotionType::AIR_RAPID;
+            rapid.primitive = PathPrimitive::CreateLine(hasCurPos ? curPos : bEntry, bEntry);
+            rapid.startZ = zRetract;
+            rapid.endZ = zRetract;
+            rapid.feedrate = 0.0;
+            result.moves.push_back(rapid);
+
+            // Plunge to floor Z
+            MachiningMovePrimitive plunge;
+            plunge.motionType = ToolpathMotionType::RAMP_DESCENT;
+            plunge.primitive = PathPrimitive::CreateLine(bEntry, bEntry);
+            plunge.startZ = topHeight;
+            plunge.endZ = floorZ;
+            plunge.feedrate = feedZ;
+            result.moves.push_back(plunge);
+        }
+
+        for (const auto& prim : bp) {
+            MachiningMovePrimitive m;
+            m.motionType = ToolpathMotionType::CUTTING;
+            m.primitive = prim;
+            m.startZ = floorZ;
+            m.endZ = floorZ;
+            m.feedrate = feedXY;
+            result.moves.push_back(m);
+        }
+        curPos = bp.back().endPt;
+        hasCurPos = true;
+    }
+
+    if (hasCurPos) {
+        result.endPosition = curPos;
+        // Final retract lift to safe Z
+        MachiningMovePrimitive finalLift;
+        finalLift.motionType = ToolpathMotionType::RETRACT_LIFT;
+        finalLift.primitive = PathPrimitive::CreateLine(curPos, curPos);
+        finalLift.startZ = floorZ;
+        finalLift.endZ = zRetract;
+        finalLift.feedrate = 0.0;
+        result.moves.push_back(finalLift);
+    }
+
+    return result;
+}
+
+void emitConnectedToolpathGCode(
+    std::ofstream& out,
+    const ConnectedLevelToolpath& connPath,
+    double safeZ,
+    DxfPoint& currentToolPos,
+    bool& isRetracted)
+{
+    if (connPath.empty()) return;
+    char buf[512];
+    double currentFeed = -1.0;
+
+    for (const auto& move : connPath.moves) {
+        if (move.motionType == ToolpathMotionType::RETRACT_LIFT) {
+            // Hard G0 guard
+            if (move.endZ < safeZ - 1e-3) {
+                snprintf(buf, sizeof(buf), "( Guard error: G0 retract below safeZ ) G1 Z%.3f F500.0\n", move.endZ);
+                out << buf;
+            } else {
+                snprintf(buf, sizeof(buf), "G0 Z%.3f\n", move.endZ);
+                out << buf;
+            }
+            isRetracted = true;
+        } else if (move.motionType == ToolpathMotionType::AIR_RAPID) {
+            // Hard G0 guard
+            if (move.startZ < safeZ - 1e-3 || move.endZ < safeZ - 1e-3) {
+                snprintf(buf, sizeof(buf), "( Guard error: G0 transit below safeZ ) G1 X%.3f Y%.3f F500.0\n",
+                         move.primitive.endPt.x, move.primitive.endPt.y);
+                out << buf;
+            } else {
+                snprintf(buf, sizeof(buf), "G0 X%.3f Y%.3f\n", move.primitive.endPt.x, move.primitive.endPt.y);
+                out << buf;
+            }
+            currentToolPos = move.primitive.endPt;
+            isRetracted = true;
+        } else {
+            // Controlled motion at feedrate (RAMP_DESCENT, CUTTING, STAY_DOWN_TRANSIT)
+            isRetracted = false;
+            double targetFeed = move.feedrate > 0.0 ? move.feedrate : 500.0;
+            bool feedChanged = (std::abs(targetFeed - currentFeed) > 0.1);
+            if (feedChanged) {
+                currentFeed = targetFeed;
+            }
+
+            const auto& prim = move.primitive;
+            if (prim.type == PrimitiveType::LINE) {
+                if (distPt(prim.startPt, prim.endPt) < 1e-6 && std::abs(move.startZ - move.endZ) < 1e-6) {
+                    continue; // Skip no-op
+                }
+                if (feedChanged) {
+                    snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f Z%.3f F%.3f\n",
+                             prim.endPt.x, prim.endPt.y, move.endZ, currentFeed);
+                } else {
+                    snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f Z%.3f\n",
+                             prim.endPt.x, prim.endPt.y, move.endZ);
+                }
+                out << buf;
+            } else if (prim.type == PrimitiveType::ARC) {
+                double I = prim.center.x - prim.startPt.x;
+                double J = prim.center.y - prim.startPt.y;
+                const char* cmd = prim.isCCW ? "G3" : "G2";
+                if (feedChanged) {
+                    snprintf(buf, sizeof(buf), "%s X%.3f Y%.3f Z%.3f I%.3f J%.3f F%.3f\n",
+                             cmd, prim.endPt.x, prim.endPt.y, move.endZ, I, J, currentFeed);
+                } else {
+                    snprintf(buf, sizeof(buf), "%s X%.3f Y%.3f Z%.3f I%.3f J%.3f\n",
+                             cmd, prim.endPt.x, prim.endPt.y, move.endZ, I, J);
+                }
+                out << buf;
+            }
+            currentToolPos = prim.endPt;
+        }
+    }
 }
 
 std::vector<LevelMachiningToolpaths> computeAllPartMachiningToolpaths(

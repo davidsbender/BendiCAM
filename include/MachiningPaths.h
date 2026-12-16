@@ -62,6 +62,32 @@ struct MachiningPocket {
     }
 };
 
+enum class ToolpathMotionType {
+    CUTTING,             // Active material clearing at floor Z (G1/G2/G3 at feedXY)
+    STAY_DOWN_TRANSIT,   // Safe transit at floor Z through cleared envelope (G1/G2/G3 at feedXY)
+    RETRACT_LIFT,        // Vertical lift to safe Z (G0)
+    AIR_RAPID,           // Rapid transit strictly at safe Z (G0)
+    RAMP_DESCENT         // Controlled ramp descent into stock at angle <= theta (G1 at F_ramp)
+};
+
+struct MachiningMovePrimitive {
+    ToolpathMotionType motionType = ToolpathMotionType::CUTTING;
+    PathPrimitive primitive;
+    double startZ = 0.0;
+    double endZ = 0.0;
+    double feedrate = 0.0;
+};
+
+struct ConnectedLevelToolpath {
+    int levelIndex = -1;
+    double floorZ = 0.0;
+    DxfPoint startPosition{0, 0};
+    DxfPoint endPosition{0, 0};
+    std::vector<MachiningMovePrimitive> moves;
+
+    bool empty() const { return moves.empty(); }
+};
+
 struct LevelMachiningToolpaths {
     int levelIndex = -1;
     double depth = 0.0;
@@ -79,10 +105,37 @@ struct LevelMachiningToolpaths {
     // Infill passes (optional concentric or raster toolpaths)
     std::vector<AnalyticalPath> infillToolPaths;
 
+    // Connected toolpath sequence including cutting, stay-down, air rapids, and ramp entries
+    ConnectedLevelToolpath connectedToolpath;
+
     bool empty() const {
         return pockets.empty() && bossToolpaths.empty() && clearingZones.empty();
     }
 };
+
+// Inverts an analytical path: reverses primitive sequence and geometry (endpoints and arc CCW)
+AnalyticalPath invertAnalyticalPath(const AnalyticalPath& path);
+
+// Links disjoint floor clearing paths and perimeter paths into a connected machining sequence
+ConnectedLevelToolpath sequenceAndLinkLevelToolpaths(
+    const std::vector<AnalyticalPath>& infillPaths,
+    const std::vector<AnalyticalPath>& bossPaths,
+    const LevelClearingZones& zones,
+    double toolDiameter = 2.0,
+    double rampAngleDeg = 20.0,
+    double feedXY = 500.0,
+    double feedZ = 250.0,
+    double safeZ = 10.0,
+    double topHeight = 10.0,
+    double floorZ = 0.0);
+
+// Emits collision-free G-code for a connected level toolpath
+void emitConnectedToolpathGCode(
+    std::ofstream& out,
+    const ConnectedLevelToolpath& connPath,
+    double safeZ,
+    DxfPoint& currentToolPos,
+    bool& isRetracted);
 
 // Generates zig-zag floor clearing toolpaths covering requiredCoverage with optimal angle
 std::vector<AnalyticalPath> generateFloorClearingToolpaths(
@@ -98,7 +151,12 @@ LevelMachiningToolpaths computeLevelMachiningToolpaths(
     double toolDiameter = 2.0,
     double bossAvoidancePercent = 20.0,
     double overcutPercent = 30.0,
-    double stepoverPercent = 70.0);
+    double stepoverPercent = 70.0,
+    double rampAngle = 20.0,
+    double feedXY = 500.0,
+    double feedZ = 250.0,
+    double safeZ = 10.0,
+    double topHeight = 10.0);
 
 // Batch compute for all levels in a part
 std::vector<LevelMachiningToolpaths> computeAllPartMachiningToolpaths(

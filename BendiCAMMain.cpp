@@ -2066,10 +2066,20 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
         double overcutPercent = 30.0;
         double bossMarginPercent = 20.0;
         double stepoverPercent = 70.0;
+        double rampAngle = 20.0;
+        double feedXY = 500.0;
+        double feedZ = 250.0;
+        double topHeight = 10.0;
+        double safeZ = 10.0;
         if (TextCtrlToolDiameter) TextCtrlToolDiameter->GetValue().ToDouble(&toolDiameter);
         if (TextCtrlToolOvercut) TextCtrlToolOvercut->GetValue().ToDouble(&overcutPercent);
         if (TextCtrlToolBossMargin) TextCtrlToolBossMargin->GetValue().ToDouble(&bossMarginPercent);
         if (TextCtrlToolStepover) TextCtrlToolStepover->GetValue().ToDouble(&stepoverPercent);
+        if (TextCtrlToolRampAngle) TextCtrlToolRampAngle->GetValue().ToDouble(&rampAngle);
+        if (TextCtrlToolFeedXY) TextCtrlToolFeedXY->GetValue().ToDouble(&feedXY);
+        if (TextCtrlToolFeedZ) TextCtrlToolFeedZ->GetValue().ToDouble(&feedZ);
+        if (TextCtrlMatTopHeight) TextCtrlMatTopHeight->GetValue().ToDouble(&topHeight);
+        if (TextCtrlSafeZ) TextCtrlSafeZ->GetValue().ToDouble(&safeZ);
         if (toolDiameter <= 1e-4) toolDiameter = 2.0;
         if (overcutPercent < 0.0) overcutPercent = 30.0;
         if (bossMarginPercent < 0.0) bossMarginPercent = 20.0;
@@ -2105,7 +2115,9 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
 
                 if (targetLevel) {
                     m_machPaths = computeMachiningLevelPaths(m_dxfModel, part, *targetLevel, m_partShapePaths);
-                    m_levelMachiningPaths = computeLevelMachiningToolpaths(m_dxfModel, part, m_machPaths, toolDiameter, bossMarginPercent, overcutPercent, stepoverPercent);
+                    m_levelMachiningPaths = computeLevelMachiningToolpaths(
+                        m_dxfModel, part, m_machPaths, toolDiameter, bossMarginPercent, overcutPercent, stepoverPercent,
+                        rampAngle, feedXY, feedZ, safeZ, topHeight);
 
                     // Render the machining level paths and their vertices
                     std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
@@ -2163,19 +2175,61 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
                         bool showClearedArea     = !CheckBoxShowClearedArea || CheckBoxShowClearedArea->IsChecked();
                         bool showBossToolpaths   = !CheckBoxShowBossToolpaths || CheckBoxShowBossToolpaths->IsChecked();
 
-                        // 0. Floor Clearing Infill Toolpaths (Light pastel slate blue in perceived background)
-                        if (showFloorClearing && !m_levelMachiningPaths.infillToolPaths.empty()) {
-                            wxColour colFloorClearing(175, 195, 215);
-                            gc->SetPen(wxPen(colFloorClearing, 1, wxPENSTYLE_SOLID));
-                            gc->SetBrush(*wxTRANSPARENT_BRUSH);
-                            for (const auto& path : m_levelMachiningPaths.infillToolPaths) {
-                                if (path.empty()) continue;
-                                wxGraphicsPath gpath = gc->CreatePath();
-                                gpath.MoveToPoint(ToScreen(path[0].startPt.x, path[0].startPt.y));
-                                for (const auto& prim : path) {
-                                    gpath.AddLineToPoint(ToScreen(prim.endPt.x, prim.endPt.y));
+                        // 0. Floor Clearing Infill Toolpaths
+                        if (showFloorClearing && (!m_levelMachiningPaths.connectedToolpath.empty() || !m_levelMachiningPaths.infillToolPaths.empty())) {
+                            if (!m_levelMachiningPaths.connectedToolpath.empty()) {
+                                wxColour colCutting(175, 195, 215);        // Slate blue for cutting and stay-down transits
+                                wxColour colAirRapid(220, 100, 100);       // Red for air rapid
+                                wxColour colRamp(180, 80, 200);            // Purple for ramp descent
+
+                                for (const auto& move : m_levelMachiningPaths.connectedToolpath.moves) {
+                                    if (move.motionType == ToolpathMotionType::RETRACT_LIFT) continue;
+
+                                    if (move.motionType == ToolpathMotionType::CUTTING ||
+                                        move.motionType == ToolpathMotionType::STAY_DOWN_TRANSIT) {
+                                        gc->SetPen(wxPen(colCutting, 1, wxPENSTYLE_SOLID));
+                                    } else if (move.motionType == ToolpathMotionType::AIR_RAPID) {
+                                        gc->SetPen(wxPen(colAirRapid, 1, wxPENSTYLE_DOT));
+                                    } else if (move.motionType == ToolpathMotionType::RAMP_DESCENT) {
+                                        gc->SetPen(wxPen(colRamp, 1, wxPENSTYLE_SOLID));
+                                    }
+                                    gc->SetBrush(*wxTRANSPARENT_BRUSH);
+
+                                    const auto& prim = move.primitive;
+                                    wxGraphicsPath gpath = gc->CreatePath();
+                                    gpath.MoveToPoint(ToScreen(prim.startPt.x, prim.startPt.y));
+                                    if (prim.type == PrimitiveType::LINE) {
+                                        gpath.AddLineToPoint(ToScreen(prim.endPt.x, prim.endPt.y));
+                                    } else if (prim.type == PrimitiveType::ARC) {
+                                        double a1 = std::atan2(prim.startPt.y - prim.center.y, prim.startPt.x - prim.center.x);
+                                        double a2 = std::atan2(prim.endPt.y - prim.center.y, prim.endPt.x - prim.center.x);
+                                        double da = prim.isCCW ? (a2 - a1) : (a1 - a2);
+                                        while (da <= 0.0) da += 2.0 * M_PI;
+                                        while (da > 2.0 * M_PI) da -= 2.0 * M_PI;
+                                        int steps = std::max(6, (int)(da * 10.0));
+                                        for (int s = 1; s <= steps; ++s) {
+                                            double t = (double)s / steps;
+                                            double a = prim.isCCW ? (a1 + da * t) : (a1 - da * t);
+                                            double px = prim.center.x + prim.radius * std::cos(a);
+                                            double py = prim.center.y + prim.radius * std::sin(a);
+                                            gpath.AddLineToPoint(ToScreen(px, py));
+                                        }
+                                    }
+                                    gc->StrokePath(gpath);
                                 }
-                                gc->StrokePath(gpath);
+                            } else {
+                                wxColour colFloorClearing(175, 195, 215);
+                                gc->SetPen(wxPen(colFloorClearing, 1, wxPENSTYLE_SOLID));
+                                gc->SetBrush(*wxTRANSPARENT_BRUSH);
+                                for (const auto& path : m_levelMachiningPaths.infillToolPaths) {
+                                    if (path.empty()) continue;
+                                    wxGraphicsPath gpath = gc->CreatePath();
+                                    gpath.MoveToPoint(ToScreen(path[0].startPt.x, path[0].startPt.y));
+                                    for (const auto& prim : path) {
+                                        gpath.AddLineToPoint(ToScreen(prim.endPt.x, prim.endPt.y));
+                                    }
+                                    gc->StrokePath(gpath);
+                                }
                             }
                         }
 

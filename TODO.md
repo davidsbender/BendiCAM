@@ -163,3 +163,11 @@ Element: [Material outline] -> Operation: [offset outwards by overcutAbsolute] -
 
 Element: [Boss 1 outline] -> Operation: [offset outwards by (tool diameter - overcut)] -> Element: [Boss 1 required envelope (hole, outside is required)]
 Element: [Boss 2 outline] -> Operation: [offset outwards by (tool diameter - overcut)] -> Element: [Boss 2 required envelope (hole, outside is required)]
+
+---
+
+## Configurable Stay-Down Linking Thresholds & UI Settings
+- **Description:** Expose stay-down transit thresholds in the Machining/Tool Settings UI rather than relying on hardcoded defaults:
+  - **Direct Straight Max Distance ($D_{\text{max}}$):** Multiplier of tool diameter (default $4.0 \times D_{\text{tool}}$). Controls when to transit straight at floor Z vs. taking an air retract.
+  - **Boundary Glide Max Distance ($L_{\text{max}}$):** Multiplier of tool diameter (default $6.0 \times D_{\text{tool}}$). Controls how far the tool may detour along obstacle perimeters at floor Z before preferring a Safe-Z air retract.
+  - **Stay-Down Feedrate Override:** Option to specify a dedicated transit feedrate at floor Z (e.g. 1.0× to 1.5× cutting feedrate) to reduce non-cutting cycle time while strictly prohibiting rapid ($G0$) moves at cutting depth.
