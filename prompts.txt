@@ -113,3 +113,22 @@ allowedEnvelope = offset(material.outline, (overcutPercent / 100) * toolDiameter
 *    *    *    *
 *    *    *    *
 *    ******    *
+
+
+
+The generated floor clearing toolpath (infillToolPaths) looks good.
+Now, the paths need to be linked to a single path for later G code export.
+Linking can be simple: lift the tool to safe Z, move to the next path, plunge.
+However, staying on the Z level (if possible) is often faster.
+
+
+
+Discuss a test procedure with me.
+
+**What to find:**
+
+- Floor clearing toolpath collisions with bosses and too far into "air" around part (violating allowed area)
+
+**How to create test cases**
+
+- I create a set of BendiCAM projects

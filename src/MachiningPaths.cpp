@@ -274,22 +274,98 @@ static PathPrimitive rotatePrimitiveLocal(const PathPrimitive& p, double cosA, d
     return r;
 }
 
-static void intersectHLineLocal(double Y, const PathPrimitive& p, std::vector<double>& outX) {
-    if (p.type == PrimitiveType::LINE) {
-        double y1 = p.startPt.y, y2 = p.endPt.y;
-        double x1 = p.startPt.x, x2 = p.endPt.x;
-        if ((y1 < Y && y2 >= Y) || (y2 < Y && y1 >= Y)) {
-            double t = (Y - y1) / (y2 - y1);
-            outX.push_back(x1 + t * (x2 - x1));
+struct MonotonicArcPiece {
+    DxfPoint startPt;
+    DxfPoint endPt;
+    DxfPoint center;
+    double radius;
+    bool isRightOfCenter;
+};
+
+static void decomposeArcToMonotonicY(const PathPrimitive& prim, std::vector<MonotonicArcPiece>& monoArcs) {
+    if (prim.type != PrimitiveType::ARC || prim.radius <= 1e-6) return;
+    double cy = prim.center.y, cx = prim.center.x, r = prim.radius;
+    double a1 = std::atan2(prim.startPt.y - cy, prim.startPt.x - cx);
+    double a2 = std::atan2(prim.endPt.y - cy, prim.endPt.x - cx);
+    double sweep = a2 - a1;
+    if (prim.isCCW) {
+        while (sweep <= 0.0) sweep += 2.0 * M_PI;
+    } else {
+        while (sweep >= 0.0) sweep -= 2.0 * M_PI;
+    }
+
+    std::vector<double> splitAngles;
+    for (double extA : { 0.5 * M_PI, 1.5 * M_PI }) {
+        double da = extA - a1;
+        if (prim.isCCW) {
+            while (da <= 0.0) da += 2.0 * M_PI;
+            while (da > 2.0 * M_PI) da -= 2.0 * M_PI;
+            if (da > 1e-4 && da < sweep - 1e-4) splitAngles.push_back(a1 + da);
+        } else {
+            while (da >= 0.0) da -= 2.0 * M_PI;
+            while (da < -2.0 * M_PI) da += 2.0 * M_PI;
+            if (da < -1e-4 && da > sweep + 1e-4) splitAngles.push_back(a1 + da);
         }
-    } else if (p.type == PrimitiveType::ARC) {
-        double cy = p.center.y, cx = p.center.x, r = p.radius;
-        if (std::abs(Y - cy) < r - 1e-4) {
-            double dx = std::sqrt(r * r - (Y - cy) * (Y - cy));
-            DxfPoint ptA(cx - dx, Y);
-            DxfPoint ptB(cx + dx, Y);
-            if (isPointOnArcSweepLocal(ptA, p.center, r, p.startPt, p.endPt, p.isCCW)) outX.push_back(ptA.x);
-            if (isPointOnArcSweepLocal(ptB, p.center, r, p.startPt, p.endPt, p.isCCW)) outX.push_back(ptB.x);
+    }
+
+    std::sort(splitAngles.begin(), splitAngles.end(), [&](double a, double b) {
+        double da_a = a - a1, da_b = b - a1;
+        if (prim.isCCW) {
+            while (da_a < 0.0) da_a += 2.0 * M_PI;
+            while (da_b < 0.0) da_b += 2.0 * M_PI;
+            return da_a < da_b;
+        } else {
+            while (da_a > 0.0) da_a -= 2.0 * M_PI;
+            while (da_b > 0.0) da_b -= 2.0 * M_PI;
+            return da_a > da_b;
+        }
+    });
+
+    std::vector<double> keyAngles;
+    keyAngles.push_back(a1);
+    for (double a : splitAngles) keyAngles.push_back(a);
+    keyAngles.push_back(a1 + sweep);
+
+    for (size_t i = 0; i + 1 < keyAngles.size(); ++i) {
+        MonotonicArcPiece piece;
+        piece.center = prim.center;
+        piece.radius = r;
+        if (i == 0) piece.startPt = prim.startPt;
+        else piece.startPt = DxfPoint(cx + r * std::cos(keyAngles[i]), cy + r * std::sin(keyAngles[i]));
+
+        if (i + 2 == keyAngles.size()) piece.endPt = prim.endPt;
+        else piece.endPt = DxfPoint(cx + r * std::cos(keyAngles[i+1]), cy + r * std::sin(keyAngles[i+1]));
+
+        double midA = 0.5 * (keyAngles[i] + keyAngles[i+1]);
+        piece.isRightOfCenter = (std::cos(midA) >= 0.0);
+
+        if (std::abs(piece.startPt.y - piece.endPt.y) > 1e-6) {
+            monoArcs.push_back(piece);
+        }
+    }
+}
+
+static void intersectLoopMonotonic(double Y, const std::vector<PathPrimitive>& loop, std::vector<double>& outX) {
+    for (const auto& prim : loop) {
+        if (prim.type == PrimitiveType::LINE) {
+            double y1 = prim.startPt.y, y2 = prim.endPt.y;
+            if ((y1 <= Y && Y < y2) || (y2 <= Y && Y < y1)) {
+                double t = (Y - y1) / (y2 - y1);
+                outX.push_back(prim.startPt.x + t * (prim.endPt.x - prim.startPt.x));
+            }
+        } else if (prim.type == PrimitiveType::ARC) {
+            std::vector<MonotonicArcPiece> arcs;
+            decomposeArcToMonotonicY(prim, arcs);
+            for (const auto& a : arcs) {
+                double y1 = a.startPt.y, y2 = a.endPt.y;
+                if ((y1 <= Y && Y < y2) || (y2 <= Y && Y < y1)) {
+                    double dy = Y - a.center.y;
+                    double val = a.radius * a.radius - dy * dy;
+                    double dx = std::sqrt(std::max(0.0, val));
+                    double x = a.isRightOfCenter ? (a.center.x + dx) : (a.center.x - dx);
+                    outX.push_back(x);
+                }
+            }
         }
     }
 }
@@ -358,33 +434,14 @@ static std::vector<Interval1D> subtractIntervals1D(const std::vector<Interval1D>
 
 static void extractLoopIntervals1D(double Y, const std::vector<PathPrimitive>& loop, std::vector<Interval1D>& outIntervals) {
     std::vector<double> xs;
-    for (const auto& p : loop) intersectHLineLocal(Y, p, xs);
+    intersectLoopMonotonic(Y, loop, xs);
     if (xs.size() < 2) return;
     std::sort(xs.begin(), xs.end());
-    std::vector<double> uXs;
-    for (double x : xs) {
-        if (uXs.empty() || std::abs(x - uXs.back()) > 1e-3) uXs.push_back(x);
-    }
-    if (uXs.size() % 2 != 0) {
-        std::vector<double> paired;
-        for (size_t k = 0; k < xs.size(); ++k) {
-            if (k + 1 < xs.size() && std::abs(xs[k+1] - xs[k]) < 0.05) {
-                k++; // Tangency touch: skip
-            } else {
-                if (paired.empty() || std::abs(xs[k] - paired.back()) > 1e-3) {
-                    paired.push_back(xs[k]);
-                }
-            }
-        }
-        if (paired.size() % 2 == 0) {
-            uXs = paired;
-        } else if (uXs.size() > 1) {
-            uXs.pop_back();
-        }
-    }
-    for (size_t k = 0; k + 1 < uXs.size(); k += 2) {
-        if (uXs[k+1] - uXs[k] > 1e-3) {
-            outIntervals.push_back({uXs[k], uXs[k+1]});
+
+    // Pair crossings directly according to Jordan curve theorem
+    for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+        if (xs[k+1] - xs[k] > 1e-3) {
+            outIntervals.push_back({xs[k], xs[k+1]});
         }
     }
 }
