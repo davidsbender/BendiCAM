@@ -56,6 +56,11 @@ public:
 #include "AnalyticalToolpath.h"
 #include "MachiningPaths.h"
 
+enum class CanvasInteractionMode {
+    NORMAL,
+    SET_ZERO
+};
+
 class BendiCAMFrame: public wxFrame
 {
     public:
@@ -248,6 +253,19 @@ class BendiCAMFrame: public wxFrame
         void OnTreeCtrlPartsMachiningSelChanged(wxTreeEvent& event);
         void LayoutPartDefTab();
         void LayoutMachiningTab();
+        void LayoutUtilitiesTab();
+
+        // Canvas Interaction Modes & Machining Zero
+        void EnterCanvasMode(CanvasInteractionMode mode);
+        void ExitCanvasMode();
+        void ApplyMachiningZero(double x, double y);
+        void UpdateZeroDisplay();
+
+        // 2D Coordinates & Snapping Helpers
+        bool GetDrawingTransform(double& scale, double& offsetX, double& offsetY) const;
+        wxPoint DxfToScreen(double x, double y) const;
+        DxfPoint ScreenToDxf(int px, int py) const;
+        std::vector<DxfPoint> GetAllModelVertices() const;
 
         void UpdatePartButtonStates();
         void RebuildPartsTree();
@@ -287,6 +305,28 @@ class BendiCAMFrame: public wxFrame
         SelectedShapeProcessingPaths m_procPaths;
         MachiningLevelPaths m_machPaths;
         LevelMachiningToolpaths m_levelMachiningPaths;
+
+        CanvasInteractionMode m_canvasMode = CanvasInteractionMode::NORMAL;
+        DxfPoint m_machiningZero = {0.0, 0.0};
+        DxfPoint m_candidateZero = {0.0, 0.0};
+        bool m_isCandidateSnapped = false;
+
+        // Utilities Tab Controls
+        wxPanel* TabUtilities = nullptr;
+        wxStaticBox* StaticBoxWcsZero = nullptr;
+        wxStaticText* StaticTextZeroDesc = nullptr;
+        wxStaticText* StaticTextCurrentZero = nullptr;
+        wxButton* ButtonSetZero = nullptr;
+        wxButton* ButtonResetZero = nullptr;
+
+        // Canvas Action Banner Controls
+        wxPanel* PanelCanvasBanner = nullptr;
+        wxStaticText* BannerTitle = nullptr;
+        wxStaticText* BannerInstruction = nullptr;
+        wxTextCtrl* TextCtrlZeroX = nullptr;
+        wxTextCtrl* TextCtrlZeroY = nullptr;
+        wxButton* ButtonBannerApply = nullptr;
+        wxButton* ButtonBannerCancel = nullptr;
 
         DxfModel m_dxfModel;
 

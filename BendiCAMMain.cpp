@@ -368,12 +368,76 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     PanelTop->SetSizer(topSizer);
 
     wxBoxSizer* draw3dSizer = new wxBoxSizer(wxVERTICAL);
+
+    // Interactive Canvas Action Banner (for Set Zero and future interactive modes)
+    PanelCanvasBanner = new wxPanel(PanelDrawAnd3D, wxID_ANY);
+    PanelCanvasBanner->SetBackgroundColour(wxColour(255, 248, 225));
+    wxBoxSizer* bannerSizer = new wxBoxSizer(wxHORIZONTAL);
+
+    BannerTitle = new wxStaticText(PanelCanvasBanner, wxID_ANY, _(" [Set Zero] "));
+    wxFont bannerTitleFont = BannerTitle->GetFont();
+    bannerTitleFont.SetWeight(wxFONTWEIGHT_BOLD);
+    BannerTitle->SetFont(bannerTitleFont);
+    BannerTitle->SetForegroundColour(wxColour(180, 80, 0));
+
+    BannerInstruction = new wxStaticText(PanelCanvasBanner, wxID_ANY, _("Snap to vertex, click on canvas, or enter coords:"));
+
+    wxStaticText* labelBannerX = new wxStaticText(PanelCanvasBanner, wxID_ANY, _("X:"));
+    TextCtrlZeroX = new wxTextCtrl(PanelCanvasBanner, wxID_ANY, _T("0.000"), wxDefaultPosition, wxSize(65, 22), wxTE_RIGHT | wxTE_PROCESS_ENTER);
+
+    wxStaticText* labelBannerY = new wxStaticText(PanelCanvasBanner, wxID_ANY, _("mm   Y:"));
+    TextCtrlZeroY = new wxTextCtrl(PanelCanvasBanner, wxID_ANY, _T("0.000"), wxDefaultPosition, wxSize(65, 22), wxTE_RIGHT | wxTE_PROCESS_ENTER);
+
+    wxStaticText* labelBannerMm = new wxStaticText(PanelCanvasBanner, wxID_ANY, _("mm"));
+
+    ButtonBannerApply = new wxButton(PanelCanvasBanner, wxID_ANY, _("Apply"), wxDefaultPosition, wxSize(60, 24));
+    ButtonBannerCancel = new wxButton(PanelCanvasBanner, wxID_ANY, _("Cancel (Esc)"), wxDefaultPosition, wxSize(90, 24));
+
+    bannerSizer->Add(BannerTitle, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 8);
+    bannerSizer->Add(BannerInstruction, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+    bannerSizer->Add(labelBannerX, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    bannerSizer->Add(TextCtrlZeroX, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    bannerSizer->Add(labelBannerY, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    bannerSizer->Add(TextCtrlZeroY, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    bannerSizer->Add(labelBannerMm, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+    bannerSizer->Add(ButtonBannerApply, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    bannerSizer->Add(ButtonBannerCancel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
+
+    PanelCanvasBanner->SetSizer(bannerSizer);
+    PanelCanvasBanner->Show(false);
+
     SplitterDraw3D = new wxSplitterWindow(PanelDrawAnd3D, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3D);
     SplitterDraw3D->SetMinimumPaneSize(50);
     SplitterDraw3D->SetSashGravity(0.65);
 
+    draw3dSizer->Add(PanelCanvasBanner, 0, wxEXPAND);
     draw3dSizer->Add(SplitterDraw3D, 1, wxEXPAND);
     PanelDrawAnd3D->SetSizer(draw3dSizer);
+
+    // Banner Event Bindings
+    auto onApplyZeroInput = [this]() {
+        double x = 0.0, y = 0.0;
+        if (TextCtrlZeroX && TextCtrlZeroX->GetValue().ToDouble(&x) &&
+            TextCtrlZeroY && TextCtrlZeroY->GetValue().ToDouble(&y)) {
+            ApplyMachiningZero(x, y);
+            ExitCanvasMode();
+        } else {
+            wxMessageBox(_("Please enter valid numerical X and Y coordinates."), _("Invalid Coordinates"), wxOK | wxICON_WARNING, this);
+        }
+    };
+
+    ButtonBannerApply->Bind(wxEVT_BUTTON, [onApplyZeroInput](wxCommandEvent&) {
+        onApplyZeroInput();
+    });
+    TextCtrlZeroX->Bind(wxEVT_TEXT_ENTER, [onApplyZeroInput](wxCommandEvent&) {
+        onApplyZeroInput();
+    });
+    TextCtrlZeroY->Bind(wxEVT_TEXT_ENTER, [onApplyZeroInput](wxCommandEvent&) {
+        onApplyZeroInput();
+    });
+    ButtonBannerCancel->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        ExitCanvasMode();
+    });
 
     // Re-parent Panels & Groupboxes
     PanelDrawing->Reparent(SplitterDraw3D);
@@ -382,9 +446,34 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     NotebookRight = new wxNotebook(PanelRight, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     TabPartDef = new wxPanel(NotebookRight, wxID_ANY);
     TabMachining = new wxPanel(NotebookRight, wxID_ANY);
+    TabUtilities = new wxPanel(NotebookRight, wxID_ANY);
 
     NotebookRight->AddPage(TabPartDef, _("Part Definition"), true);
     NotebookRight->AddPage(TabMachining, _("Machining"), false);
+    NotebookRight->AddPage(TabUtilities, _("Utilities"), false);
+
+    // Utilities Tab Controls
+    StaticBoxWcsZero = new wxStaticBox(TabUtilities, wxID_ANY, _("Workpiece Zero (WCS)"));
+    StaticTextZeroDesc = new wxStaticText(TabUtilities, wxID_ANY, _("Sets the workpiece coordinate origin (X0, Y0) for machining and G-code export."));
+    StaticTextCurrentZero = new wxStaticText(TabUtilities, wxID_ANY, _("Current Zero:\nX = 0.000 mm\nY = 0.000 mm"));
+    wxFont zeroFont = StaticTextCurrentZero->GetFont();
+    zeroFont.SetWeight(wxFONTWEIGHT_BOLD);
+    StaticTextCurrentZero->SetFont(zeroFont);
+
+    ButtonSetZero = new wxButton(TabUtilities, wxID_ANY, _("Set Zero..."));
+    ButtonResetZero = new wxButton(TabUtilities, wxID_ANY, _("Reset to CAD (0, 0)"));
+
+    ButtonSetZero->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        EnterCanvasMode(CanvasInteractionMode::SET_ZERO);
+    });
+    ButtonResetZero->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        ApplyMachiningZero(0.0, 0.0);
+    });
+
+    TabUtilities->Bind(wxEVT_SIZE, [this](wxSizeEvent& ev) {
+        ev.Skip();
+        LayoutUtilitiesTab();
+    });
 
     StaticBoxLayers->Reparent(TabPartDef);
     CheckListBoxLayers->Reparent(TabPartDef);
@@ -464,6 +553,23 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
 
     CheckBoxShowAllPasses->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
         if (PanelDrawing) PanelDrawing->Refresh();
+    });
+
+    NotebookRight->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this](wxBookCtrlEvent& event) {
+        if (m_canvasMode != CanvasInteractionMode::NORMAL) {
+            event.Veto();
+            TextCtrlStatus->AppendText(_("Please confirm or cancel (Esc) the current operation before switching tabs.\n"));
+        }
+    });
+
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+        if (event.GetKeyCode() == WXK_ESCAPE) {
+            if (m_canvasMode != CanvasInteractionMode::NORMAL) {
+                ExitCanvasMode();
+                return;
+            }
+        }
+        event.Skip();
     });
 
     NotebookRight->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, &BendiCAMFrame::OnNotebookPageChanged, this);
@@ -696,6 +802,203 @@ void BendiCAMFrame::LayoutMachiningTab()
     }
 }
 
+void BendiCAMFrame::LayoutUtilitiesTab()
+{
+    if (!TabUtilities) return;
+    int uw = TabUtilities->GetClientSize().GetWidth();
+    int uh = TabUtilities->GetClientSize().GetHeight();
+    if (uw <= 20 || uh <= 20) return;
+
+    int boxW = uw - 8;
+    int boxY = 4;
+    int boxH = 175;
+
+    if (StaticBoxWcsZero) {
+        StaticBoxWcsZero->SetSize(4, boxY, boxW, boxH);
+        StaticBoxWcsZero->Lower();
+
+        int innerX = 14;
+        int innerW = boxW - 20;
+
+        if (StaticTextZeroDesc) {
+            StaticTextZeroDesc->SetSize(innerX, boxY + 22, innerW, 32);
+            StaticTextZeroDesc->Wrap(innerW);
+        }
+
+        if (StaticTextCurrentZero) {
+            StaticTextCurrentZero->SetSize(innerX, boxY + 58, innerW, 36);
+        }
+
+        int btnH = 26;
+        if (ButtonSetZero) {
+            ButtonSetZero->SetSize(innerX, boxY + 102, innerW, btnH);
+        }
+
+        if (ButtonResetZero) {
+            ButtonResetZero->SetSize(innerX, boxY + 134, innerW, btnH);
+        }
+    }
+}
+
+void BendiCAMFrame::UpdateZeroDisplay()
+{
+    if (StaticTextCurrentZero) {
+        StaticTextCurrentZero->SetLabel(wxString::Format(
+            _("Current Zero:\nX = %.3f mm\nY = %.3f mm"),
+            m_machiningZero.x, m_machiningZero.y));
+    }
+}
+
+void BendiCAMFrame::ApplyMachiningZero(double x, double y)
+{
+    m_machiningZero = DxfPoint(x, y);
+    UpdateZeroDisplay();
+    TextCtrlStatus->AppendText(wxString::Format(
+        _("Machining zero set to CAD coordinates: X = %.3f mm, Y = %.3f mm\n"),
+        m_machiningZero.x, m_machiningZero.y));
+    MarkDirty();
+    if (PanelDrawing) PanelDrawing->Refresh();
+    if (Panel3D) Panel3D->Refresh();
+}
+
+void BendiCAMFrame::EnterCanvasMode(CanvasInteractionMode mode)
+{
+    if (mode == CanvasInteractionMode::SET_ZERO) {
+        m_canvasMode = CanvasInteractionMode::SET_ZERO;
+        m_candidateZero = m_machiningZero;
+        m_isCandidateSnapped = false;
+
+        if (TextCtrlZeroX) TextCtrlZeroX->ChangeValue(wxString::Format(wxT("%.3f"), m_machiningZero.x));
+        if (TextCtrlZeroY) TextCtrlZeroY->ChangeValue(wxString::Format(wxT("%.3f"), m_machiningZero.y));
+
+        if (PanelCanvasBanner) {
+            PanelCanvasBanner->Show(true);
+            if (PanelDrawAnd3D) PanelDrawAnd3D->Layout();
+        }
+        if (PanelDrawing) {
+            PanelDrawing->SetCursor(wxCURSOR_CROSS);
+            PanelDrawing->SetFocus();
+            PanelDrawing->Refresh();
+        }
+        TextCtrlStatus->AppendText(_("Entered 'Set Zero' mode. Click a drawing vertex (snaps), click freely, or enter coordinates.\n"));
+    }
+}
+
+void BendiCAMFrame::ExitCanvasMode()
+{
+    m_canvasMode = CanvasInteractionMode::NORMAL;
+    if (PanelCanvasBanner) {
+        PanelCanvasBanner->Show(false);
+        if (PanelDrawAnd3D) PanelDrawAnd3D->Layout();
+    }
+    if (PanelDrawing) {
+        PanelDrawing->SetCursor(wxCURSOR_ARROW);
+        PanelDrawing->Refresh();
+    }
+    TextCtrlStatus->AppendText(_("Exited interactive mode.\n"));
+}
+
+bool BendiCAMFrame::GetDrawingTransform(double& scale, double& offsetX, double& offsetY) const
+{
+    if (!m_dxfModel.bbox.valid || m_dxfModel.entities.empty() || !PanelDrawing)
+        return false;
+
+    wxSize size = PanelDrawing->GetClientSize();
+    int pw = size.GetWidth();
+    int ph = size.GetHeight();
+    if (pw <= 0 || ph <= 0) return false;
+
+    double margin = 20.0;
+    double availW = pw - 2.0 * margin;
+    double availH = ph - 2.0 * margin;
+    if (availW <= 0 || availH <= 0) return false;
+
+    double bboxW = m_dxfModel.bbox.maxX - m_dxfModel.bbox.minX;
+    double bboxH = m_dxfModel.bbox.maxY - m_dxfModel.bbox.minY;
+    if (bboxW <= 0.000001) bboxW = 1.0;
+    if (bboxH <= 0.000001) bboxH = 1.0;
+
+    double baseScale = std::min(availW / bboxW, availH / bboxH);
+    scale = baseScale * m_zoom;
+
+    double drawnW = bboxW * scale;
+    double drawnH = bboxH * scale;
+
+    offsetX = margin + (availW - drawnW) / 2.0 + m_panX;
+    offsetY = margin + (availH - drawnH) / 2.0 + m_panY;
+    return true;
+}
+
+wxPoint BendiCAMFrame::DxfToScreen(double x, double y) const
+{
+    double scale = 1.0, offsetX = 0.0, offsetY = 0.0;
+    if (!GetDrawingTransform(scale, offsetX, offsetY)) return wxPoint(0, 0);
+    int px = (int)(offsetX + (x - m_dxfModel.bbox.minX) * scale);
+    int py = (int)(offsetY + (m_dxfModel.bbox.maxY - y) * scale);
+    return wxPoint(px, py);
+}
+
+DxfPoint BendiCAMFrame::ScreenToDxf(int px, int py) const
+{
+    double scale = 1.0, offsetX = 0.0, offsetY = 0.0;
+    if (!GetDrawingTransform(scale, offsetX, offsetY)) return DxfPoint(0, 0);
+    double x = m_dxfModel.bbox.minX + (px - offsetX) / scale;
+    double y = m_dxfModel.bbox.maxY - (py - offsetY) / scale;
+    return DxfPoint(x, y);
+}
+
+std::vector<DxfPoint> BendiCAMFrame::GetAllModelVertices() const
+{
+    std::vector<DxfPoint> vertices;
+    if (m_dxfModel.entities.empty()) return vertices;
+
+    for (const auto& entity : m_dxfModel.entities) {
+        const DxfLayer* layer = m_dxfModel.findLayer(entity.layerName);
+        if (layer && !layer->visible) continue;
+
+        if (entity.type == DxfEntityType::LINE) {
+            for (const auto& pt : entity.points) {
+                vertices.push_back(pt);
+            }
+        } else if (entity.type == DxfEntityType::POLYLINE) {
+            for (const auto& v : entity.polylineVertices) {
+                vertices.push_back(DxfPoint(v.x, v.y));
+            }
+        } else if (entity.type == DxfEntityType::CIRCLE) {
+            vertices.push_back(entity.center);
+            vertices.push_back(DxfPoint(entity.center.x + entity.radius, entity.center.y));
+            vertices.push_back(DxfPoint(entity.center.x - entity.radius, entity.center.y));
+            vertices.push_back(DxfPoint(entity.center.x, entity.center.y + entity.radius));
+            vertices.push_back(DxfPoint(entity.center.x, entity.center.y - entity.radius));
+        } else if (entity.type == DxfEntityType::ARC) {
+            vertices.push_back(entity.center);
+            double sa = entity.startAngle * M_PI / 180.0;
+            double ea = entity.endAngle * M_PI / 180.0;
+            vertices.push_back(DxfPoint(entity.center.x + entity.radius * std::cos(sa),
+                                        entity.center.y + entity.radius * std::sin(sa)));
+            vertices.push_back(DxfPoint(entity.center.x + entity.radius * std::cos(ea),
+                                        entity.center.y + entity.radius * std::sin(ea)));
+        } else if (entity.type == DxfEntityType::ELLIPSE) {
+            vertices.push_back(entity.center);
+        }
+    }
+
+    std::vector<DxfPoint> uniqueVertices;
+    for (const auto& v : vertices) {
+        bool dup = false;
+        for (const auto& u : uniqueVertices) {
+            if (std::hypot(u.x - v.x, u.y - v.y) < 1e-3) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            uniqueVertices.push_back(v);
+        }
+    }
+    return uniqueVertices;
+}
+
 void BendiCAMFrame::OnRightPanelSize(wxSizeEvent& event)
 {
     event.Skip();
@@ -717,6 +1020,7 @@ void BendiCAMFrame::OnRightPanelSize(wxSizeEvent& event)
 
     LayoutPartDefTab();
     LayoutMachiningTab();
+    LayoutUtilitiesTab();
 
     int toolY = notebookY + notebookH + 6;
     int toolH = 181;
@@ -1064,6 +1368,8 @@ void BendiCAMFrame::OnNotebookPageChanged(wxBookCtrlEvent& event)
     } else if (selPage == 1) {
         LayoutMachiningTab();
         SyncMachiningTreeSelection();
+    } else if (selPage == 2) {
+        LayoutUtilitiesTab();
     }
     PanelDrawing->Refresh();
     Panel3D->Refresh();
@@ -1223,6 +1529,8 @@ bool BendiCAMFrame::OpenDxf(const wxString& filename)
         m_selectedPartIndex = -1;
         m_selectedShapeInPartIndex = -1;
         m_nextPartId = 1;
+        m_machiningZero = DxfPoint(0.0, 0.0);
+        UpdateZeroDisplay();
 
         TreeCtrlParts->DeleteAllItems();
         if (TreeCtrlPartsMachining) TreeCtrlPartsMachining->DeleteAllItems();
@@ -1397,6 +1705,18 @@ bool BendiCAMFrame::OpenProject(const wxString& projectPath)
             TextCtrlSafeZ->SetValue(wxString::Format(wxT("%.3g"), mObj["safeZ"].numVal));
     }
 
+    // Restore Origin
+    if (root["origin"].type == JsonValue::OBJECT) {
+        const auto& oObj = root["origin"];
+        double ox = 0.0, oy = 0.0;
+        if (oObj["x"].type == JsonValue::NUMBER) ox = oObj["x"].numVal;
+        if (oObj["y"].type == JsonValue::NUMBER) oy = oObj["y"].numVal;
+        m_machiningZero = DxfPoint(ox, oy);
+    } else {
+        m_machiningZero = DxfPoint(0.0, 0.0);
+    }
+    UpdateZeroDisplay();
+
     RebuildPartsTree();
     UpdatePartButtonStates();
 
@@ -1494,6 +1814,10 @@ void BendiCAMFrame::OnSaveProject(wxCommandEvent& event)
     out << "  \"material\": {\n";
     out << "    \"topHeight\": " << topHeight << ",\n";
     out << "    \"safeZ\": " << safeZ << "\n";
+    out << "  },\n";
+    out << "  \"origin\": {\n";
+    out << "    \"x\": " << m_machiningZero.x << ",\n";
+    out << "    \"y\": " << m_machiningZero.y << "\n";
     out << "  },\n";
 
     out << "  \"layers\": [\n";
@@ -1686,6 +2010,37 @@ void BendiCAMFrame::OnPanelMouseMove(wxMouseEvent& event)
         if (PanelDrawing->HasCapture()) {
             PanelDrawing->ReleaseMouse();
         }
+    } else if (m_canvasMode == CanvasInteractionMode::SET_ZERO) {
+        wxPoint mousePos = event.GetPosition();
+        DxfPoint cadPt = ScreenToDxf(mousePos.x, mousePos.y);
+
+        auto vertices = GetAllModelVertices();
+        double bestDistPx = 1e9;
+        DxfPoint bestVertex = cadPt;
+        bool snapped = false;
+
+        for (const auto& v : vertices) {
+            wxPoint screenV = DxfToScreen(v.x, v.y);
+            double dx = screenV.x - mousePos.x;
+            double dy = screenV.y - mousePos.y;
+            double distPx = std::hypot(dx, dy);
+            if (distPx <= 12.0 && distPx < bestDistPx) {
+                bestDistPx = distPx;
+                bestVertex = v;
+                snapped = true;
+            }
+        }
+
+        m_candidateZero = snapped ? bestVertex : cadPt;
+        m_isCandidateSnapped = snapped;
+
+        wxWindow* focused = wxWindow::FindFocus();
+        if (focused != TextCtrlZeroX && focused != TextCtrlZeroY) {
+            if (TextCtrlZeroX) TextCtrlZeroX->ChangeValue(wxString::Format(wxT("%.3f"), m_candidateZero.x));
+            if (TextCtrlZeroY) TextCtrlZeroY->ChangeValue(wxString::Format(wxT("%.3f"), m_candidateZero.y));
+        }
+
+        PanelDrawing->Refresh();
     }
 }
 
@@ -1748,6 +2103,12 @@ void BendiCAMFrame::OnPanelMouseWheel(wxMouseEvent& event)
 
 void BendiCAMFrame::OnPanelLeftDown(wxMouseEvent& event)
 {
+    if (m_canvasMode == CanvasInteractionMode::SET_ZERO) {
+        ApplyMachiningZero(m_candidateZero.x, m_candidateZero.y);
+        ExitCanvasMode();
+        return;
+    }
+
     if (!m_dxfModel.bbox.valid || m_dxfModel.entities.empty())
         return;
 
@@ -2637,6 +2998,85 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
                 }
             }
         }
+
+    // --- Render Machining Zero (WCS Workpiece Coordinate System) ---
+    {
+        wxPoint originPt = ToScreen(m_machiningZero.x, m_machiningZero.y);
+        int axisLen = 38;
+
+        // X Axis (+X, Red)
+        dc.SetPen(wxPen(wxColour(220, 40, 40), 2, wxPENSTYLE_SOLID));
+        dc.DrawLine(originPt.x, originPt.y, originPt.x + axisLen, originPt.y);
+        wxPoint xArr[3] = {
+            wxPoint(originPt.x + axisLen + 4, originPt.y),
+            wxPoint(originPt.x + axisLen - 4, originPt.y - 4),
+            wxPoint(originPt.x + axisLen - 4, originPt.y + 4)
+        };
+        dc.SetBrush(wxBrush(wxColour(220, 40, 40)));
+        dc.DrawPolygon(3, xArr);
+        dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD));
+        dc.SetTextForeground(wxColour(200, 20, 20));
+        dc.DrawText(_T("+X"), originPt.x + axisLen + 7, originPt.y - 6);
+
+        // Y Axis (+Y, Green)
+        dc.SetPen(wxPen(wxColour(40, 160, 40), 2, wxPENSTYLE_SOLID));
+        dc.DrawLine(originPt.x, originPt.y, originPt.x, originPt.y - axisLen);
+        wxPoint yArr[3] = {
+            wxPoint(originPt.x, originPt.y - axisLen - 4),
+            wxPoint(originPt.x - 4, originPt.y - axisLen + 4),
+            wxPoint(originPt.x + 4, originPt.y - axisLen + 4)
+        };
+        dc.SetBrush(wxBrush(wxColour(40, 160, 40)));
+        dc.DrawPolygon(3, yArr);
+        dc.SetTextForeground(wxColour(30, 140, 30));
+        dc.DrawText(_T("+Y"), originPt.x - 8, originPt.y - axisLen - 17);
+
+        // Reticle Center
+        dc.SetPen(wxPen(wxColour(0, 102, 204), 2, wxPENSTYLE_SOLID));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawCircle(originPt, 7);
+        dc.SetPen(wxPen(wxColour(0, 102, 204), 1, wxPENSTYLE_SOLID));
+        dc.DrawLine(originPt.x - 10, originPt.y, originPt.x + 10, originPt.y);
+        dc.DrawLine(originPt.x, originPt.y - 10, originPt.x, originPt.y + 10);
+        dc.SetTextForeground(wxColour(0, 90, 180));
+        dc.DrawText(_T("WCS (0,0)"), originPt.x + 10, originPt.y + 8);
+    }
+
+    // --- Interactive "Set Zero" Reticle / Snapping Feedback ---
+    if (m_canvasMode == CanvasInteractionMode::SET_ZERO) {
+        wxPoint candPt = ToScreen(m_candidateZero.x, m_candidateZero.y);
+
+        if (m_isCandidateSnapped) {
+            // Snapped Vertex Diamond
+            dc.SetPen(wxPen(wxColour(255, 120, 0), 2, wxPENSTYLE_SOLID));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            wxPoint diamond[4] = {
+                wxPoint(candPt.x, candPt.y - 9),
+                wxPoint(candPt.x + 9, candPt.y),
+                wxPoint(candPt.x, candPt.y + 9),
+                wxPoint(candPt.x - 9, candPt.y)
+            };
+            dc.DrawPolygon(4, diamond);
+        }
+
+        // Crosshairs tracking cursor
+        dc.SetPen(wxPen(wxColour(255, 120, 0), 1, wxPENSTYLE_DOT));
+        dc.DrawLine(candPt.x - 22, candPt.y, candPt.x + 22, candPt.y);
+        dc.DrawLine(candPt.x, candPt.y - 22, candPt.x, candPt.y + 22);
+
+        // Tooltip badge near cursor
+        wxString coordStr = wxString::Format(
+            _T("X: %.3f  Y: %.3f%s"),
+            m_candidateZero.x, m_candidateZero.y,
+            m_isCandidateSnapped ? _(" (Snap)") : _(" (Free)"));
+        dc.SetFont(wxFont(8, wxFONTFAMILY_DEFAULT, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
+        dc.SetTextForeground(wxColour(30, 30, 30));
+        dc.SetBrush(wxBrush(wxColour(255, 255, 220)));
+        dc.SetPen(wxPen(wxColour(160, 160, 160), 1, wxPENSTYLE_SOLID));
+        wxSize textSize = dc.GetTextExtent(coordStr);
+        dc.DrawRectangle(candPt.x + 12, candPt.y - 20, textSize.x + 8, textSize.y + 4);
+        dc.DrawText(coordStr, candPt.x + 16, candPt.y - 18);
+    }
 }
 
 void BendiCAMFrame::OnPanel3DPaint(wxPaintEvent& event)
@@ -2741,6 +3181,18 @@ void BendiCAMFrame::OnPanel3DPaint(wxPaintEvent& event)
     dc.DrawLine(origin, yAxis);
     dc.SetPen(wxPen(wxColour(100, 100, 220), 1, wxPENSTYLE_DOT));
     dc.DrawLine(origin, zAxis);
+
+    // Draw WCS Machining Zero in 3D
+    wxPoint wcsOrigin = Project3D(m_machiningZero.x, m_machiningZero.y, 0.0);
+    wxPoint wcsX = Project3D(m_machiningZero.x + bboxW * 0.15, m_machiningZero.y, 0.0);
+    wxPoint wcsY = Project3D(m_machiningZero.x, m_machiningZero.y + bboxH * 0.15, 0.0);
+    dc.SetPen(wxPen(wxColour(220, 40, 40), 2, wxPENSTYLE_SOLID));
+    dc.DrawLine(wcsOrigin, wcsX);
+    dc.SetPen(wxPen(wxColour(40, 160, 40), 2, wxPENSTYLE_SOLID));
+    dc.DrawLine(wcsOrigin, wcsY);
+    dc.SetPen(wxPen(wxColour(0, 102, 204), 2, wxPENSTYLE_SOLID));
+    dc.SetBrush(*wxTRANSPARENT_BRUSH);
+    dc.DrawCircle(wcsOrigin, 4);
 
     // --- 1. SOLID FACES GENERATION AND RENDERING ---
     // World light direction vector (upper-right-top)
@@ -3333,6 +3785,12 @@ bool BendiCAMFrame::ExportGCodeToFile(const wxString& filePath)
 
 void BendiCAMFrame::OnExportGCode(wxCommandEvent& event)
 {
+    if (m_canvasMode != CanvasInteractionMode::NORMAL) {
+        wxMessageBox(_("Please confirm or cancel (Esc) the current operation before exporting G-Code."),
+                     _("Export G-Code"), wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
     if (m_parts.empty()) {
         AutoCreatePartsFromDxf();
     }
@@ -3414,6 +3872,8 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
     snprintf(buf, sizeof(buf), "( Ramp Angle: %.3f deg )\n", rampAngle); out << buf;
     snprintf(buf, sizeof(buf), "( Material Top Height: %.3f mm )\n", topHeight); out << buf;
     snprintf(buf, sizeof(buf), "( Safe Z: %.3f mm )\n", safeZ); out << buf;
+    snprintf(buf, sizeof(buf), "( Workpiece Zero / WCS Origin: CAD X = %.3f mm, CAD Y = %.3f mm )\n",
+             m_machiningZero.x, m_machiningZero.y); out << buf;
 
     for (const auto& wMsg : allHeaderWarnings) {
         out << "( WARNING: Containment hierarchy violation detected - " << wMsg << " )\n";
@@ -3459,7 +3919,7 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
                 snprintf(buf, sizeof(buf), "( Level %d Pass %zu/%zu at Z = %.3f mm )\n",
                          level.levelIndex, pIdx + 1, passes.size(), passes[pIdx].floorZ);
                 out << buf;
-                emitConnectedToolpathGCode(out, passes[pIdx], safeZ, currentToolPos, isRetracted);
+                emitConnectedToolpathGCode(out, passes[pIdx], safeZ, currentToolPos, isRetracted, m_machiningZero);
             }
         }
 
@@ -3478,7 +3938,7 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
                     snprintf(buf, sizeof(buf), "( Profile Pass %zu/%zu at Z = %.3f mm )\n",
                              pIdx + 1, cutoutPasses.size(), cutoutPasses[pIdx].floorZ);
                     out << buf;
-                    emitConnectedToolpathGCode(out, cutoutPasses[pIdx], safeZ, currentToolPos, isRetracted);
+                    emitConnectedToolpathGCode(out, cutoutPasses[pIdx], safeZ, currentToolPos, isRetracted, m_machiningZero);
                 }
             }
         }

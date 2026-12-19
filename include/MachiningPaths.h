@@ -135,7 +135,8 @@ void emitConnectedToolpathGCode(
     const ConnectedLevelToolpath& connPath,
     double safeZ,
     DxfPoint& currentToolPos,
-    bool& isRetracted);
+    bool& isRetracted,
+    const DxfPoint& zeroOffset = DxfPoint(0.0, 0.0));
 
 // Generates zig-zag floor clearing toolpaths covering requiredCoverage with optimal angle
 std::vector<AnalyticalPath> generateFloorClearingToolpaths(

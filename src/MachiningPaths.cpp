@@ -1910,7 +1910,8 @@ void emitConnectedToolpathGCode(
     const ConnectedLevelToolpath& connPath,
     double safeZ,
     DxfPoint& currentToolPos,
-    bool& isRetracted)
+    bool& isRetracted,
+    const DxfPoint& zeroOffset)
 {
     if (connPath.empty()) return;
     char buf[512];
@@ -1929,12 +1930,14 @@ void emitConnectedToolpathGCode(
             isRetracted = true;
         } else if (move.motionType == ToolpathMotionType::AIR_RAPID) {
             // Hard G0 guard
+            double shiftedX = move.primitive.endPt.x - zeroOffset.x;
+            double shiftedY = move.primitive.endPt.y - zeroOffset.y;
             if (move.startZ < safeZ - 1e-3 || move.endZ < safeZ - 1e-3) {
                 snprintf(buf, sizeof(buf), "( Guard error: G0 transit below safeZ ) G1 X%.3f Y%.3f F500.0\n",
-                         move.primitive.endPt.x, move.primitive.endPt.y);
+                         shiftedX, shiftedY);
                 out << buf;
             } else {
-                snprintf(buf, sizeof(buf), "G0 X%.3f Y%.3f\n", move.primitive.endPt.x, move.primitive.endPt.y);
+                snprintf(buf, sizeof(buf), "G0 X%.3f Y%.3f\n", shiftedX, shiftedY);
                 out << buf;
             }
             currentToolPos = move.primitive.endPt;
@@ -1949,16 +1952,19 @@ void emitConnectedToolpathGCode(
             }
 
             const auto& prim = move.primitive;
+            double shiftedX = prim.endPt.x - zeroOffset.x;
+            double shiftedY = prim.endPt.y - zeroOffset.y;
+
             if (prim.type == PrimitiveType::LINE) {
                 if (distPt(prim.startPt, prim.endPt) < 1e-6 && std::abs(move.startZ - move.endZ) < 1e-6) {
                     continue; // Skip no-op
                 }
                 if (feedChanged) {
                     snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f Z%.3f F%.3f\n",
-                             prim.endPt.x, prim.endPt.y, move.endZ, currentFeed);
+                             shiftedX, shiftedY, move.endZ, currentFeed);
                 } else {
                     snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f Z%.3f\n",
-                             prim.endPt.x, prim.endPt.y, move.endZ);
+                             shiftedX, shiftedY, move.endZ);
                 }
                 out << buf;
             } else if (prim.type == PrimitiveType::ARC) {
@@ -1967,10 +1973,10 @@ void emitConnectedToolpathGCode(
                 const char* cmd = prim.isCCW ? "G3" : "G2";
                 if (feedChanged) {
                     snprintf(buf, sizeof(buf), "%s X%.3f Y%.3f Z%.3f I%.3f J%.3f F%.3f\n",
-                             cmd, prim.endPt.x, prim.endPt.y, move.endZ, I, J, currentFeed);
+                             cmd, shiftedX, shiftedY, move.endZ, I, J, currentFeed);
                 } else {
                     snprintf(buf, sizeof(buf), "%s X%.3f Y%.3f Z%.3f I%.3f J%.3f\n",
-                             cmd, prim.endPt.x, prim.endPt.y, move.endZ, I, J);
+                             cmd, shiftedX, shiftedY, move.endZ, I, J);
                 }
                 out << buf;
             }
