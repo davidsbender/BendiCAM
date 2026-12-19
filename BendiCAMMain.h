@@ -52,14 +52,9 @@ public:
 #include <wx/notebook.h>
 #include <fstream>
 #include <memory>
-#include <hidsdi.h>
-#include <hidpi.h>
 #include "DxfParser.h"
 #include "AnalyticalToolpath.h"
 #include "MachiningPaths.h"
-#include "JoystickCalibration.h"
-#include "SteeringWheelCtrl.h"
-#include "PositionBarCtrl.h"
 
 class BendiCAMFrame: public wxFrame
 {
@@ -67,7 +62,6 @@ class BendiCAMFrame: public wxFrame
 
         BendiCAMFrame(wxWindow* parent,wxWindowID id = -1);
         virtual ~BendiCAMFrame();
-        WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam);
 
         bool OpenDxf(const wxString& filename);
         bool OpenProject(const wxString& projectPath);
@@ -295,7 +289,6 @@ class BendiCAMFrame: public wxFrame
         LevelMachiningToolpaths m_levelMachiningPaths;
 
         DxfModel m_dxfModel;
-        PHIDP_PREPARSED_DATA preparsedData = nullptr;
 
         DECLARE_EVENT_TABLE()
 };

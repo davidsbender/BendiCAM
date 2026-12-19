@@ -104,8 +104,6 @@
 			<Add library="libimm32.a" />
 			<Add library="libmsimg32.a" />
 			<Add library="libgdiplus.a" />
-			<Add library="libwinmm.a" />
-			<Add library="libhid.a" />
 		</Linker>
 		<Unit filename="BendiCAMApp.cpp" />
 		<Unit filename="BendiCAMApp.h" />
@@ -114,16 +112,13 @@
 		<Unit filename="include/AnalyticalBoolean.h" />
 		<Unit filename="include/AnalyticalToolpath.h" />
 		<Unit filename="include/DxfParser.h" />
-		<Unit filename="include/JoystickCalibration.h" />
 		<Unit filename="include/MachiningPaths.h" />
-		<Unit filename="include/PositionBarCtrl.h" />
 		<Unit filename="resource.rc">
 			<Option compilerVar="WINDRES" />
 		</Unit>
 		<Unit filename="src/AnalyticalBoolean.cpp" />
 		<Unit filename="src/AnalyticalToolpath.cpp" />
 		<Unit filename="src/DxfParser.cpp" />
-		<Unit filename="src/JoystickCalibration.cpp" />
 		<Unit filename="src/MachiningPaths.cpp" />
 		<Unit filename="wxsmith/BendiCAMframe.wxs" />
 		<Extensions>

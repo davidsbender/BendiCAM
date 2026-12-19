@@ -9,8 +9,6 @@
 
 #include "BendiCAMMain.h"
 #include <wx/msgdlg.h>
-#include <mmsystem.h>
-#include <joystickapi.h>
 
 //(*InternalHeaders(BendiCAMFrame)
 #include <wx/intl.h>
@@ -545,8 +543,6 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     Panel3D->Bind(wxEVT_MOTION, &BendiCAMFrame::OnPanel3DMouseMove, this);
     Panel3D->Bind(wxEVT_MOUSEWHEEL, &BendiCAMFrame::OnPanel3DMouseWheel, this);
 
-    preparsedData = nullptr;
-
     UpdatePartButtonStates();
 
     Bind(wxEVT_SIZE, &BendiCAMFrame::OnSize, this);
@@ -558,9 +554,6 @@ BendiCAMFrame::~BendiCAMFrame()
 {
     //(*Destroy(BendiCAMFrame)
     //*)
-    if (preparsedData != nullptr) {
-        free(preparsedData);
-    }
 }
 
 void BendiCAMFrame::OnAbout(wxCommandEvent& event)
@@ -3242,32 +3235,6 @@ void BendiCAMFrame::OnPanel3DPaint(wxPaintEvent& event)
 
 void BendiCAMFrame::OnTimerTrigger(wxTimerEvent& event)
 {
-}
-
-WXLRESULT BendiCAMFrame::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) {
-    if (message == WM_INPUT) {
-        UINT dwSize;
-        GetRawInputData((HRAWINPUT)lParam, RID_INPUT, NULL, &dwSize, sizeof(RAWINPUTHEADER));
-
-        LPBYTE lpb = new BYTE[dwSize];
-        if (GetRawInputData((HRAWINPUT)lParam, RID_INPUT, lpb, &dwSize, sizeof(RAWINPUTHEADER)) == dwSize) {
-            RAWINPUT* raw = (RAWINPUT*)lpb;
-            if (raw->header.dwType == RIM_TYPEHID) {
-                if (preparsedData == nullptr) {
-                    UINT dataSize = 0;
-                    GetRawInputDeviceInfo(raw->header.hDevice, RIDI_PREPARSEDDATA, NULL, &dataSize);
-                    preparsedData = (PHIDP_PREPARSED_DATA)malloc(dataSize);
-                    GetRawInputDeviceInfo(raw->header.hDevice, RIDI_PREPARSEDDATA, preparsedData, &dataSize);
-
-                    HIDP_CAPS caps;
-                    HidP_GetCaps(preparsedData, &caps);
-                }
-            }
-        }
-        delete[] lpb;
-        return 0;
-    }
-    return wxFrame::MSWWindowProc(message, wParam, lParam);
 }
 
 void BendiCAMFrame::UpdateWindowTitle()
