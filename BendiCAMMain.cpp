@@ -433,7 +433,7 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     StaticBoxStepdown = new wxStaticBox(TabMachining, wxID_ANY, _("Stepdown Passes"));
     ButtonPrevPass = new wxButton(TabMachining, wxID_ANY, _("<"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
     ButtonNextPass = new wxButton(TabMachining, wxID_ANY, _(">"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-    SliderStepdownPass = new wxSlider(TabMachining, wxID_ANY, 1, 1, 1, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
+    SliderStepdownPass = new wxSlider(TabMachining, wxID_ANY, 1, 1, 2, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
     StaticTextPassInfo = new wxStaticText(TabMachining, wxID_ANY, _("Pass 1 of 1 (Z: 0.0 mm)"));
     CheckBoxShowAllPasses = new wxCheckBox(TabMachining, wxID_ANY, _("Show all passes (layered)"));
     CheckBoxShowAllPasses->SetValue(false);
@@ -2218,16 +2218,26 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
 
                 // Update Stepdown Pass Inspector Controls
                 int numPasses = (int)m_activePassToolpaths.size();
-                if (numPasses == 0) {
+                if (numPasses <= 1) {
                     m_currentPassIndex = 0;
                     if (SliderStepdownPass) {
-                        SliderStepdownPass->SetRange(1, 1);
+                        SliderStepdownPass->SetRange(1, 2);
                         SliderStepdownPass->SetValue(1);
                         SliderStepdownPass->Enable(false);
                     }
                     if (ButtonPrevPass) ButtonPrevPass->Enable(false);
                     if (ButtonNextPass) ButtonNextPass->Enable(false);
-                    if (StaticTextPassInfo) StaticTextPassInfo->SetLabel(_("No stepdown passes"));
+                    if (numPasses == 0) {
+                        if (StaticTextPassInfo) StaticTextPassInfo->SetLabel(_("No stepdown passes"));
+                    } else {
+                        double curFloorZ = m_activePassToolpaths[0].floorZ;
+                        double curDepthFromTop = topHeight - curFloorZ;
+                        if (StaticTextPassInfo) {
+                            StaticTextPassInfo->SetLabel(wxString::Format(
+                                _("Pass 1 of 1  |  Z: %.2f mm  |  Depth: -%.2f mm"),
+                                curFloorZ, curDepthFromTop));
+                        }
+                    }
                 } else {
                     if (m_currentPassIndex < 0) m_currentPassIndex = 0;
                     if (m_currentPassIndex >= numPasses) m_currentPassIndex = numPasses - 1;
@@ -2235,7 +2245,7 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
                     if (SliderStepdownPass) {
                         SliderStepdownPass->SetRange(1, numPasses);
                         SliderStepdownPass->SetValue(m_currentPassIndex + 1);
-                        SliderStepdownPass->Enable(numPasses > 1);
+                        SliderStepdownPass->Enable(true);
                     }
                     if (ButtonPrevPass) ButtonPrevPass->Enable(m_currentPassIndex > 0);
                     if (ButtonNextPass) ButtonNextPass->Enable(m_currentPassIndex + 1 < numPasses);
