@@ -17,6 +17,7 @@
 #include <wx/frame.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
+#include <wx/slider.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -209,6 +210,18 @@ class BendiCAMFrame: public wxFrame
         wxCheckBox* CheckBoxShowAllowedEnvelope = nullptr;
         wxStaticText* StaticTextToolBossMargin = nullptr;
         wxTextCtrl* TextCtrlToolBossMargin = nullptr;
+
+        // Stepdown Pass Controls
+        wxStaticBox* StaticBoxStepdown = nullptr;
+        wxSlider* SliderStepdownPass = nullptr;
+        wxButton* ButtonPrevPass = nullptr;
+        wxButton* ButtonNextPass = nullptr;
+        wxStaticText* StaticTextPassInfo = nullptr;
+        wxCheckBox* CheckBoxShowAllPasses = nullptr;
+
+        int m_currentPassIndex = 0; // 0-based index of active pass
+        std::vector<ConnectedLevelToolpath> m_activePassToolpaths;
+        bool m_isOuterCutoutSelected = false;
 
         bool m_isDirty = false;
         wxString m_loadedFileName;

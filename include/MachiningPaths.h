@@ -165,4 +165,32 @@ std::vector<LevelMachiningToolpaths> computeAllPartMachiningToolpaths(
     const std::vector<MachiningLevel>& levels,
     const std::vector<ShapePaths>& allShapePaths);
 
+// Multi-pass stepdown toolpaths for a level
+std::vector<ConnectedLevelToolpath> generateLevelMultiPassToolpaths(
+    const DxfModel& model,
+    const CamPart& part,
+    const MachiningLevelPaths& levelPaths,
+    double toolDiameter = 2.0,
+    double bossAvoidancePercent = 20.0,
+    double overcutPercent = 30.0,
+    double stepoverPercent = 70.0,
+    double stepdown = 1.0,
+    double rampAngle = 20.0,
+    double feedXY = 500.0,
+    double feedZ = 250.0,
+    double safeZ = 10.0,
+    double topHeight = 10.0);
+
+// Multi-pass stepdown toolpaths for outer part cutout profile
+std::vector<ConnectedLevelToolpath> generateOuterCutoutMultiPassToolpaths(
+    const std::vector<AnalyticalPath>& cutoutPaths,
+    double toolDiameter = 2.0,
+    double stepdown = 1.0,
+    double rampAngle = 20.0,
+    double feedXY = 500.0,
+    double feedZ = 250.0,
+    double safeZ = 10.0,
+    double topHeight = 10.0,
+    double targetZ = 0.0);
+
 #endif // MACHININGPATHS_H

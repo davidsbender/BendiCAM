@@ -2010,7 +2010,7 @@
 
 1753049580 c:\wxwidgets-3.3.1\include\wx\qt\statbox.h
 
-1795243933 source:c:\users\david\desktop\bendicam\bendicamapp.cpp
+1796317432 source:c:\users\david\desktop\bendicam\bendicamapp.cpp
 	"BendiCAMApp.h"
 	"BendiCAMMain.h"
 	<wx/image.h>
@@ -2021,7 +2021,7 @@
 1795173027 c:\users\david\desktop\bendicam\bendicamapp.h
 	<wx/app.h>
 
-1795551262 c:\users\david\desktop\bendicam\bendicammain.h
+1795789879 c:\users\david\desktop\bendicam\bendicammain.h
 	<wx/button.h>
 	<wx/checkbox.h>
 	<wx/checklst.h>
@@ -2040,12 +2040,14 @@
 	<wx/filename.h>
 	<wx/splitter.h>
 	<wx/sizer.h>
+	<wx/notebook.h>
 	<fstream>
 	<memory>
 	<hidsdi.h>
 	<hidpi.h>
 	"DxfParser.h"
 	"AnalyticalToolpath.h"
+	"MachiningPaths.h"
 	"JoystickCalibration.h"
 	"SteeringWheelCtrl.h"
 	"PositionBarCtrl.h"
@@ -2069,7 +2071,7 @@
 	<wx/pen.h>
 	<wx/math.h>
 
-1795627956 source:c:\users\david\desktop\bendicam\bendicammain.cpp
+1797455755 source:c:\users\david\desktop\bendicam\bendicammain.cpp
 	"BendiCAMMain.h"
 	<wx/msgdlg.h>
 	<mmsystem.h>
@@ -2317,7 +2319,7 @@
 	"wx/defs.h"
 	"wx/window.h"
 
-1795553695 c:\users\david\desktop\bendicam\include\analyticaltoolpath.h
+1795639830 c:\users\david\desktop\bendicam\include\analyticaltoolpath.h
 	"DxfParser.h"
 	<vector>
 	<set>
@@ -2328,6 +2330,70 @@
 	<iostream>
 	<cstdint>
 
-1795554037 source:c:\users\david\desktop\bendicam\src\analyticaltoolpath.cpp
+1795786586 source:c:\users\david\desktop\bendicam\src\analyticaltoolpath.cpp
 	"AnalyticalToolpath.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\notebook.h
+	"wx/defs.h"
+	"wx/bookctrl.h"
+	"wx/univ/notebook.h"
+	"wx/msw/notebook.h"
+	"wx/gtk/notebook.h"
+	"wx/osx/notebook.h"
+	"wx/qt/notebook.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\bookctrl.h
+	"wx/defs.h"
+	"wx/control.h"
+	"wx/vector.h"
+	"wx/withimages.h"
+	"wx/notebook.h"
+	"wx/choicebk.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\choicebk.h
+	"wx/defs.h"
+	"wx/compositebookctrl.h"
+	"wx/choice.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\compositebookctrl.h
+	"wx/bookctrl.h"
+	"wx/containr.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\univ\notebook.h
+	"wx/arrstr.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\msw\notebook.h
+	"wx/control.h"
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\gtk\notebook.h
+	<vector>
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\osx\notebook.h
+	"wx/event.h"
+	<vector>
+
+1753049580 c:\wxwidgets-3.3.1\include\wx\qt\notebook.h
+
+1797454475 c:\users\david\desktop\bendicam\include\machiningpaths.h
+	"AnalyticalToolpath.h"
+	"AnalyticalBoolean.h"
+	<vector>
+
+1795640003 c:\users\david\desktop\bendicam\include\analyticalboolean.h
+	"AnalyticalToolpath.h"
+	<vector>
+	<utility>
+
+1795640062 source:c:\users\david\desktop\bendicam\src\analyticalboolean.cpp
+	"AnalyticalBoolean.h"
+	<cmath>
+	<algorithm>
+	<limits>
+
+1797455744 source:c:\users\david\desktop\bendicam\src\machiningpaths.cpp
+	"MachiningPaths.h"
+	<cmath>
+	<algorithm>
+	<fstream>
+	<cstdio>
 

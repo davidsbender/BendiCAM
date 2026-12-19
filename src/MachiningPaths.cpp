@@ -1995,3 +1995,116 @@ std::vector<LevelMachiningToolpaths> computeAllPartMachiningToolpaths(
 
     return result;
 }
+
+std::vector<ConnectedLevelToolpath> generateLevelMultiPassToolpaths(
+    const DxfModel& model,
+    const CamPart& part,
+    const MachiningLevelPaths& levelPaths,
+    double toolDiameter,
+    double bossAvoidancePercent,
+    double overcutPercent,
+    double stepoverPercent,
+    double stepdown,
+    double rampAngle,
+    double feedXY,
+    double feedZ,
+    double safeZ,
+    double topHeight)
+{
+    std::vector<ConnectedLevelToolpath> passes;
+
+    LevelMachiningToolpaths baseLevel = computeLevelMachiningToolpaths(
+        model, part, levelPaths, toolDiameter, bossAvoidancePercent, overcutPercent, stepoverPercent,
+        rampAngle, feedXY, feedZ, safeZ, topHeight);
+
+    if (baseLevel.infillToolPaths.empty() && baseLevel.bossToolpaths.empty()) {
+        return passes;
+    }
+
+    double floorZ = baseLevel.depth;
+    double bandTopZ = (levelPaths.depth > floorZ + 1e-4) ? std::min(topHeight, levelPaths.depth) : topHeight;
+    double deltaZ = bandTopZ - floorZ;
+
+    if (deltaZ <= 1e-4) {
+        if (!baseLevel.connectedToolpath.empty()) {
+            passes.push_back(baseLevel.connectedToolpath);
+        }
+        return passes;
+    }
+
+    double effStepdown = stepdown > 1e-4 ? stepdown : deltaZ;
+    int numPasses = (int)std::ceil(deltaZ / effStepdown);
+    if (numPasses < 1) numPasses = 1;
+    double stepZ = deltaZ / numPasses;
+
+    for (int k = 0; k < numPasses; ++k) {
+        double passStartZ = bandTopZ - k * stepZ;
+        double passFloorZ = (k == numPasses - 1) ? floorZ : (bandTopZ - (k + 1) * stepZ);
+
+        ConnectedLevelToolpath passConn = sequenceAndLinkLevelToolpaths(
+            baseLevel.infillToolPaths,
+            baseLevel.bossToolpaths,
+            baseLevel.clearingZones,
+            toolDiameter,
+            rampAngle,
+            feedXY,
+            feedZ,
+            safeZ,
+            passStartZ,
+            passFloorZ);
+
+        passConn.levelIndex = levelPaths.levelIndex;
+        passConn.floorZ = passFloorZ;
+        passes.push_back(passConn);
+    }
+
+    return passes;
+}
+
+std::vector<ConnectedLevelToolpath> generateOuterCutoutMultiPassToolpaths(
+    const std::vector<AnalyticalPath>& cutoutPaths,
+    double toolDiameter,
+    double stepdown,
+    double rampAngle,
+    double feedXY,
+    double feedZ,
+    double safeZ,
+    double topHeight,
+    double targetZ)
+{
+    std::vector<ConnectedLevelToolpath> passes;
+    if (cutoutPaths.empty()) return passes;
+
+    double deltaZ = topHeight - targetZ;
+    if (deltaZ <= 1e-4) deltaZ = 1.0;
+
+    double effStepdown = stepdown > 1e-4 ? stepdown : deltaZ;
+    int numPasses = (int)std::ceil(deltaZ / effStepdown);
+    if (numPasses < 1) numPasses = 1;
+    double stepZ = deltaZ / numPasses;
+
+    LevelClearingZones emptyZones;
+
+    for (int k = 0; k < numPasses; ++k) {
+        double passStartZ = topHeight - k * stepZ;
+        double passFloorZ = (k == numPasses - 1) ? targetZ : (topHeight - (k + 1) * stepZ);
+
+        ConnectedLevelToolpath passConn = sequenceAndLinkLevelToolpaths(
+            {},
+            cutoutPaths,
+            emptyZones,
+            toolDiameter,
+            rampAngle,
+            feedXY,
+            feedZ,
+            safeZ,
+            passStartZ,
+            passFloorZ);
+
+        passConn.levelIndex = 9999;
+        passConn.floorZ = passFloorZ;
+        passes.push_back(passConn);
+    }
+
+    return passes;
+}

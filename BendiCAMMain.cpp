@@ -429,6 +429,45 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     CheckBoxShowIslandCutZone   = createMachiningCheckBox(_("Island cut zones (island.cutZone)"));
     CheckBoxShowAllowedEnvelope = createMachiningCheckBox(_("Roaming envelope (allowedEnvelope)"));
 
+    // Stepdown Inspector Controls
+    StaticBoxStepdown = new wxStaticBox(TabMachining, wxID_ANY, _("Stepdown Passes"));
+    ButtonPrevPass = new wxButton(TabMachining, wxID_ANY, _("<"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    ButtonNextPass = new wxButton(TabMachining, wxID_ANY, _(">"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    SliderStepdownPass = new wxSlider(TabMachining, wxID_ANY, 1, 1, 1, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
+    StaticTextPassInfo = new wxStaticText(TabMachining, wxID_ANY, _("Pass 1 of 1 (Z: 0.0 mm)"));
+    CheckBoxShowAllPasses = new wxCheckBox(TabMachining, wxID_ANY, _("Show all passes (layered)"));
+    CheckBoxShowAllPasses->SetValue(false);
+
+    ButtonPrevPass->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (m_currentPassIndex > 0) {
+            m_currentPassIndex--;
+            if (SliderStepdownPass) SliderStepdownPass->SetValue(m_currentPassIndex + 1);
+            if (PanelDrawing) PanelDrawing->Refresh();
+        }
+    });
+
+    ButtonNextPass->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (m_currentPassIndex + 1 < (int)m_activePassToolpaths.size()) {
+            m_currentPassIndex++;
+            if (SliderStepdownPass) SliderStepdownPass->SetValue(m_currentPassIndex + 1);
+            if (PanelDrawing) PanelDrawing->Refresh();
+        }
+    });
+
+    SliderStepdownPass->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) {
+        if (SliderStepdownPass) {
+            int val = SliderStepdownPass->GetValue() - 1;
+            if (val >= 0 && val < (int)m_activePassToolpaths.size()) {
+                m_currentPassIndex = val;
+                if (PanelDrawing) PanelDrawing->Refresh();
+            }
+        }
+    });
+
+    CheckBoxShowAllPasses->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+        if (PanelDrawing) PanelDrawing->Refresh();
+    });
+
     NotebookRight->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, &BendiCAMFrame::OnNotebookPageChanged, this);
 
     TabPartDef->Bind(wxEVT_SIZE, [this](wxSizeEvent& ev) {
@@ -594,27 +633,51 @@ void BendiCAMFrame::LayoutMachiningTab()
     if (mw <= 20 || mh <= 20) return;
 
     int boxW = mw - 8;
+    int stepdownH = 88;
     int dispH = 226;
-    int minPartsH = 60;
-    int partsH = 60;
-    if (mh - dispH - 10 < minPartsH) {
-        partsH = minPartsH;
-        dispH = std::max(60, mh - partsH - 10);
-    } else {
-        partsH = mh - dispH - 10;
-    }
-    int dispY = 4 + partsH + 6;
+    int minPartsH = 50;
+
+    int availForParts = mh - stepdownH - dispH - 18;
+    int partsH = std::max(minPartsH, availForParts);
+
+    int partsY = 4;
+    int stepdownY = partsY + partsH + 6;
+    int dispY = stepdownY + stepdownH + 6;
 
     if (StaticBoxPartsMachining) {
-        StaticBoxPartsMachining->SetSize(4, 4, boxW, partsH);
+        StaticBoxPartsMachining->SetSize(4, partsY, boxW, partsH);
         StaticBoxPartsMachining->Lower();
     }
     if (TreeCtrlPartsMachining) {
-        TreeCtrlPartsMachining->SetSize(14, 24, boxW - 20, std::max(20, partsH - 32));
+        TreeCtrlPartsMachining->SetSize(14, partsY + 18, boxW - 20, std::max(20, partsH - 26));
+    }
+
+    if (StaticBoxStepdown) {
+        StaticBoxStepdown->SetSize(4, stepdownY, boxW, stepdownH);
+        StaticBoxStepdown->Lower();
+
+        // Row 1: Slider and Prev/Next buttons
+        int btnW = 24;
+        int btnH = 22;
+        int row1Y = stepdownY + 18;
+        if (ButtonPrevPass) ButtonPrevPass->SetSize(14, row1Y, btnW, btnH);
+        int sliderX = 14 + btnW + 4;
+        int sliderW = std::max(20, boxW - 20 - 2 * (btnW + 4));
+        if (SliderStepdownPass) SliderStepdownPass->SetSize(sliderX, row1Y, sliderW, btnH);
+        if (ButtonNextPass) ButtonNextPass->SetSize(sliderX + sliderW + 4, row1Y, btnW, btnH);
+
+        // Row 2: Text info
+        int row2Y = row1Y + 24;
+        if (StaticTextPassInfo) StaticTextPassInfo->SetSize(14, row2Y, boxW - 20, 18);
+
+        // Row 3: Checkbox Show all passes
+        int row3Y = row2Y + 20;
+        if (CheckBoxShowAllPasses) CheckBoxShowAllPasses->SetSize(14, row3Y, boxW - 20, 18);
     }
 
     if (StaticBoxMachiningDisplay) {
-        StaticBoxMachiningDisplay->SetSize(4, dispY, boxW, mh - dispY - 4);
+        int dispRemainH = std::max(60, mh - dispY - 4);
+        StaticBoxMachiningDisplay->SetSize(4, dispY, boxW, dispRemainH);
         StaticBoxMachiningDisplay->Lower();
 
         wxCheckBox* checkBoxes[] = {
@@ -854,6 +917,14 @@ void BendiCAMFrame::RebuildPartsMachiningTree()
             );
         }
 
+        // Add Outer Cutout Profile Node
+        TreeCtrlPartsMachining->AppendItem(
+            partId,
+            _("Outer Cutout Profile (0.0 mm)"),
+            -1, -1,
+            new MachiningTreeItemData(pIdx, 9999, 0.0, {})
+        );
+
         TreeCtrlPartsMachining->Expand(partId);
     }
 
@@ -868,6 +939,8 @@ void BendiCAMFrame::OnTreeCtrlPartsMachiningSelChanged(wxTreeEvent& event)
         if (data) {
             m_selectedPartIndex = data->partIndex;
             m_selectedMachiningLevelIndex = data->levelIndex;
+            m_isOuterCutoutSelected = (data->levelIndex == 9999);
+            m_currentPassIndex = 0;
             if (!data->shapeIndices.empty()) {
                 m_selectedShapeInPartIndex = data->shapeIndices[0];
             } else {
@@ -875,7 +948,9 @@ void BendiCAMFrame::OnTreeCtrlPartsMachiningSelChanged(wxTreeEvent& event)
             }
 
             if (m_selectedPartIndex >= 0 && m_selectedPartIndex < (int)m_parts.size()) {
-                if (m_selectedShapeInPartIndex >= 0 && m_selectedShapeInPartIndex < (int)m_parts[m_selectedPartIndex].shapes.size()) {
+                if (m_isOuterCutoutSelected) {
+                    TextCtrlDepth->ChangeValue(_("0.0"));
+                } else if (m_selectedShapeInPartIndex >= 0 && m_selectedShapeInPartIndex < (int)m_parts[m_selectedPartIndex].shapes.size()) {
                     double d = m_parts[m_selectedPartIndex].shapes[m_selectedShapeInPartIndex].depth;
                     TextCtrlDepth->ChangeValue(wxString::Format(_("%.1f"), d));
                 } else if (!m_parts[m_selectedPartIndex].shapes.empty()) {
@@ -887,11 +962,13 @@ void BendiCAMFrame::OnTreeCtrlPartsMachiningSelChanged(wxTreeEvent& event)
             m_selectedPartIndex = -1;
             m_selectedShapeInPartIndex = -1;
             m_selectedMachiningLevelIndex = -1;
+            m_isOuterCutoutSelected = false;
         }
     } else {
         m_selectedPartIndex = -1;
         m_selectedShapeInPartIndex = -1;
         m_selectedMachiningLevelIndex = -1;
+        m_isOuterCutoutSelected = false;
     }
 
     UpdatePartButtonStates();
@@ -2066,6 +2143,7 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
         double overcutPercent = 30.0;
         double bossMarginPercent = 20.0;
         double stepoverPercent = 70.0;
+        double stepdown = 1.0;
         double rampAngle = 20.0;
         double feedXY = 500.0;
         double feedZ = 250.0;
@@ -2075,6 +2153,7 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
         if (TextCtrlToolOvercut) TextCtrlToolOvercut->GetValue().ToDouble(&overcutPercent);
         if (TextCtrlToolBossMargin) TextCtrlToolBossMargin->GetValue().ToDouble(&bossMarginPercent);
         if (TextCtrlToolStepover) TextCtrlToolStepover->GetValue().ToDouble(&stepoverPercent);
+        if (TextCtrlToolStepdown) TextCtrlToolStepdown->GetValue().ToDouble(&stepdown);
         if (TextCtrlToolRampAngle) TextCtrlToolRampAngle->GetValue().ToDouble(&rampAngle);
         if (TextCtrlToolFeedXY) TextCtrlToolFeedXY->GetValue().ToDouble(&feedXY);
         if (TextCtrlToolFeedZ) TextCtrlToolFeedZ->GetValue().ToDouble(&feedZ);
@@ -2086,6 +2165,7 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
         if (bossMarginPercent > 100.0) bossMarginPercent = 100.0;
         if (stepoverPercent <= 0.0) stepoverPercent = 70.0;
         if (stepoverPercent > 95.0) stepoverPercent = 95.0;
+        if (stepdown <= 1e-4) stepdown = 1.0;
 
         m_partShapePaths.clear();
         m_procPaths = SelectedShapeProcessingPaths();
@@ -2099,25 +2179,77 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
             m_partShapePaths = computeAllPartShapePaths(m_dxfModel, part, toolDiameter, overcutPercent);
 
             if (isMachiningMode) {
-                auto levels = computePartMachiningLevels(m_dxfModel, part);
-                const MachiningLevel* targetLevel = nullptr;
-                if (m_selectedMachiningLevelIndex >= 1) {
-                    for (const auto& lvl : levels) {
-                        if (lvl.levelIndex == m_selectedMachiningLevelIndex) {
-                            targetLevel = &lvl;
-                            break;
+                if (m_isOuterCutoutSelected) {
+                    auto cutoutPaths = generateOuterCutoutPaths(m_dxfModel, part.shapes, toolDiameter);
+                    m_activePassToolpaths = generateOuterCutoutMultiPassToolpaths(
+                        cutoutPaths, toolDiameter, stepdown, rampAngle, feedXY, feedZ, safeZ, topHeight, 0.0);
+
+                    if (!m_activePassToolpaths.empty()) {
+                        m_levelMachiningPaths.connectedToolpath = m_activePassToolpaths.front();
+                    }
+                } else {
+                    auto levels = computePartMachiningLevels(m_dxfModel, part);
+                    const MachiningLevel* targetLevel = nullptr;
+                    if (m_selectedMachiningLevelIndex >= 1) {
+                        for (const auto& lvl : levels) {
+                            if (lvl.levelIndex == m_selectedMachiningLevelIndex) {
+                                targetLevel = &lvl;
+                                break;
+                            }
                         }
                     }
-                }
-                if (!targetLevel && !levels.empty()) {
-                    targetLevel = &levels[0];
+                    if (!targetLevel && !levels.empty()) {
+                        targetLevel = &levels[0];
+                    }
+
+                    if (targetLevel) {
+                        m_machPaths = computeMachiningLevelPaths(m_dxfModel, part, *targetLevel, m_partShapePaths);
+                        m_levelMachiningPaths = computeLevelMachiningToolpaths(
+                            m_dxfModel, part, m_machPaths, toolDiameter, bossMarginPercent, overcutPercent, stepoverPercent,
+                            rampAngle, feedXY, feedZ, safeZ, topHeight);
+
+                        m_activePassToolpaths = generateLevelMultiPassToolpaths(
+                            m_dxfModel, part, m_machPaths, toolDiameter, bossMarginPercent, overcutPercent, stepoverPercent,
+                            stepdown, rampAngle, feedXY, feedZ, safeZ, topHeight);
+                    } else {
+                        m_activePassToolpaths.clear();
+                    }
                 }
 
-                if (targetLevel) {
-                    m_machPaths = computeMachiningLevelPaths(m_dxfModel, part, *targetLevel, m_partShapePaths);
-                    m_levelMachiningPaths = computeLevelMachiningToolpaths(
-                        m_dxfModel, part, m_machPaths, toolDiameter, bossMarginPercent, overcutPercent, stepoverPercent,
-                        rampAngle, feedXY, feedZ, safeZ, topHeight);
+                // Update Stepdown Pass Inspector Controls
+                int numPasses = (int)m_activePassToolpaths.size();
+                if (numPasses == 0) {
+                    m_currentPassIndex = 0;
+                    if (SliderStepdownPass) {
+                        SliderStepdownPass->SetRange(1, 1);
+                        SliderStepdownPass->SetValue(1);
+                        SliderStepdownPass->Enable(false);
+                    }
+                    if (ButtonPrevPass) ButtonPrevPass->Enable(false);
+                    if (ButtonNextPass) ButtonNextPass->Enable(false);
+                    if (StaticTextPassInfo) StaticTextPassInfo->SetLabel(_("No stepdown passes"));
+                } else {
+                    if (m_currentPassIndex < 0) m_currentPassIndex = 0;
+                    if (m_currentPassIndex >= numPasses) m_currentPassIndex = numPasses - 1;
+
+                    if (SliderStepdownPass) {
+                        SliderStepdownPass->SetRange(1, numPasses);
+                        SliderStepdownPass->SetValue(m_currentPassIndex + 1);
+                        SliderStepdownPass->Enable(numPasses > 1);
+                    }
+                    if (ButtonPrevPass) ButtonPrevPass->Enable(m_currentPassIndex > 0);
+                    if (ButtonNextPass) ButtonNextPass->Enable(m_currentPassIndex + 1 < numPasses);
+
+                    double curFloorZ = m_activePassToolpaths[m_currentPassIndex].floorZ;
+                    double curDepthFromTop = topHeight - curFloorZ;
+                    if (StaticTextPassInfo) {
+                        StaticTextPassInfo->SetLabel(wxString::Format(
+                            _("Pass %d of %d  |  Z: %.2f mm  |  Depth: -%.2f mm"),
+                            m_currentPassIndex + 1, numPasses, curFloorZ, curDepthFromTop));
+                    }
+                }
+
+                if (m_machPaths.depth != 0.0 || m_isOuterCutoutSelected) {
 
                     // Render the machining level paths and their vertices
                     std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
@@ -2175,23 +2307,28 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
                         bool showClearedArea     = !CheckBoxShowClearedArea || CheckBoxShowClearedArea->IsChecked();
                         bool showBossToolpaths   = !CheckBoxShowBossToolpaths || CheckBoxShowBossToolpaths->IsChecked();
 
-                        // 0. Floor Clearing Infill Toolpaths
-                        if (showFloorClearing && (!m_levelMachiningPaths.connectedToolpath.empty() || !m_levelMachiningPaths.infillToolPaths.empty())) {
-                            if (!m_levelMachiningPaths.connectedToolpath.empty()) {
-                                wxColour colCutting(175, 195, 215);        // Slate blue for cutting and stay-down transits
-                                wxColour colAirRapid(220, 100, 100);       // Red for air rapid
-                                wxColour colRamp(180, 80, 200);            // Purple for ramp descent
+                        // 0. Floor Clearing Infill Toolpaths & Multi-Pass Connected Motion
+                        if (showFloorClearing && !m_activePassToolpaths.empty()) {
+                            bool showAllPasses = CheckBoxShowAllPasses && CheckBoxShowAllPasses->IsChecked();
 
-                                for (const auto& move : m_levelMachiningPaths.connectedToolpath.moves) {
+                            auto drawConnectedPass = [&](const ConnectedLevelToolpath& conn, bool isActivePass, bool isAboveActive) {
+                                wxColour colCutting = isActivePass ? wxColour(175, 195, 215) :
+                                                      (isAboveActive ? wxColour(130, 150, 170) : wxColour(100, 120, 140));
+                                wxColour colAirRapid = isActivePass ? wxColour(220, 100, 100) : wxColour(160, 80, 80);
+                                wxColour colRamp = isActivePass ? wxColour(180, 80, 200) : wxColour(130, 60, 150);
+
+                                int penW = isActivePass ? 2 : 1;
+
+                                for (const auto& move : conn.moves) {
                                     if (move.motionType == ToolpathMotionType::RETRACT_LIFT) continue;
 
                                     if (move.motionType == ToolpathMotionType::CUTTING ||
                                         move.motionType == ToolpathMotionType::STAY_DOWN_TRANSIT) {
-                                        gc->SetPen(wxPen(colCutting, 1, wxPENSTYLE_SOLID));
+                                        gc->SetPen(wxPen(colCutting, penW, isActivePass ? wxPENSTYLE_SOLID : (isAboveActive ? wxPENSTYLE_SOLID : wxPENSTYLE_SHORT_DASH)));
                                     } else if (move.motionType == ToolpathMotionType::AIR_RAPID) {
                                         gc->SetPen(wxPen(colAirRapid, 1, wxPENSTYLE_DOT));
                                     } else if (move.motionType == ToolpathMotionType::RAMP_DESCENT) {
-                                        gc->SetPen(wxPen(colRamp, 1, wxPENSTYLE_SOLID));
+                                        gc->SetPen(wxPen(colRamp, penW, wxPENSTYLE_SOLID));
                                     }
                                     gc->SetBrush(*wxTRANSPARENT_BRUSH);
 
@@ -2217,19 +2354,85 @@ void BendiCAMFrame::OnPanelPaint(wxPaintEvent& event)
                                     }
                                     gc->StrokePath(gpath);
                                 }
-                            } else {
-                                wxColour colFloorClearing(175, 195, 215);
-                                gc->SetPen(wxPen(colFloorClearing, 1, wxPENSTYLE_SOLID));
-                                gc->SetBrush(*wxTRANSPARENT_BRUSH);
-                                for (const auto& path : m_levelMachiningPaths.infillToolPaths) {
-                                    if (path.empty()) continue;
-                                    wxGraphicsPath gpath = gc->CreatePath();
-                                    gpath.MoveToPoint(ToScreen(path[0].startPt.x, path[0].startPt.y));
-                                    for (const auto& prim : path) {
-                                        gpath.AddLineToPoint(ToScreen(prim.endPt.x, prim.endPt.y));
+                            };
+
+                            // Draw passes
+                            if (showAllPasses) {
+                                for (size_t p = 0; p < m_activePassToolpaths.size(); ++p) {
+                                    if ((int)p != m_currentPassIndex) {
+                                        drawConnectedPass(m_activePassToolpaths[p], false, (int)p < m_currentPassIndex);
                                     }
-                                    gc->StrokePath(gpath);
                                 }
+                            }
+
+                            // Draw active pass prominently on top
+                            if (m_currentPassIndex >= 0 && m_currentPassIndex < (int)m_activePassToolpaths.size()) {
+                                const auto& activePass = m_activePassToolpaths[m_currentPassIndex];
+                                drawConnectedPass(activePass, true, false);
+
+                                // Dedicated Entry & Exit Markers for Active Pass
+                                const MachiningMovePrimitive* entryMove = nullptr;
+                                const MachiningMovePrimitive* exitMove = nullptr;
+
+                                for (const auto& m : activePass.moves) {
+                                    if (m.motionType == ToolpathMotionType::RAMP_DESCENT ||
+                                        m.motionType == ToolpathMotionType::CUTTING) {
+                                        if (!entryMove) entryMove = &m;
+                                        exitMove = &m;
+                                    }
+                                }
+
+                                if (entryMove) {
+                                    DxfPoint entryPt = entryMove->primitive.startPt;
+                                    wxPoint sp = ToScreen(entryPt.x, entryPt.y);
+
+                                    // Entry Marker: Emerald green double target + down triangle (▼)
+                                    wxColour colEntry(0, 200, 70);
+                                    gc->SetPen(wxPen(colEntry, 2));
+                                    gc->SetBrush(*wxTRANSPARENT_BRUSH);
+                                    gc->DrawEllipse(sp.x - 7, sp.y - 7, 14, 14);
+                                    gc->DrawEllipse(sp.x - 4, sp.y - 4, 8, 8);
+
+                                    // Inverted solid triangle
+                                    gc->SetBrush(wxBrush(colEntry));
+                                    wxPoint2DDouble triPts[3];
+                                    triPts[0] = wxPoint2DDouble(sp.x - 3.5, sp.y - 1.5);
+                                    triPts[1] = wxPoint2DDouble(sp.x + 3.5, sp.y - 1.5);
+                                    triPts[2] = wxPoint2DDouble(sp.x, sp.y + 3.0);
+                                    gc->DrawLines(3, triPts);
+                                }
+
+                                if (exitMove) {
+                                    DxfPoint exitPt = exitMove->primitive.endPt;
+                                    wxPoint sp = ToScreen(exitPt.x, exitPt.y);
+
+                                    // Exit Marker: Crimson red square target + up triangle (▲)
+                                    wxColour colExit(235, 45, 45);
+                                    gc->SetPen(wxPen(colExit, 2));
+                                    gc->SetBrush(*wxTRANSPARENT_BRUSH);
+                                    gc->DrawRectangle(sp.x - 6, sp.y - 6, 12, 12);
+
+                                    // Upward solid triangle
+                                    gc->SetBrush(wxBrush(colExit));
+                                    wxPoint2DDouble triPts[3];
+                                    triPts[0] = wxPoint2DDouble(sp.x, sp.y - 3.0);
+                                    triPts[1] = wxPoint2DDouble(sp.x - 3.5, sp.y + 1.5);
+                                    triPts[2] = wxPoint2DDouble(sp.x + 3.5, sp.y + 1.5);
+                                    gc->DrawLines(3, triPts);
+                                }
+                            }
+                        } else if (showFloorClearing && !m_levelMachiningPaths.infillToolPaths.empty()) {
+                            wxColour colFloorClearing(175, 195, 215);
+                            gc->SetPen(wxPen(colFloorClearing, 1, wxPENSTYLE_SOLID));
+                            gc->SetBrush(*wxTRANSPARENT_BRUSH);
+                            for (const auto& path : m_levelMachiningPaths.infillToolPaths) {
+                                if (path.empty()) continue;
+                                wxGraphicsPath gpath = gc->CreatePath();
+                                gpath.MoveToPoint(ToScreen(path[0].startPt.x, path[0].startPt.y));
+                                for (const auto& prim : path) {
+                                    gpath.AddLineToPoint(ToScreen(prim.endPt.x, prim.endPt.y));
+                                }
+                                gc->StrokePath(gpath);
                             }
                         }
 
@@ -3191,6 +3394,7 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
 
     double diameter = 2.0, rpm = 12000.0, feedXY = 500.0, feedZ = 250.0, stepdown = 1.0, stepover = 70.0, rampAngle = 20.0;
     double topHeight = 10.0, safeZ = 10.0;
+    double bossMargin = 20.0, overcut = 30.0;
 
     if (TextCtrlToolDiameter) TextCtrlToolDiameter->GetValue().ToDouble(&diameter);
     if (TextCtrlToolRPM) TextCtrlToolRPM->GetValue().ToDouble(&rpm);
@@ -3199,6 +3403,8 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
     if (TextCtrlToolStepdown) TextCtrlToolStepdown->GetValue().ToDouble(&stepdown);
     if (TextCtrlToolStepover) TextCtrlToolStepover->GetValue().ToDouble(&stepover);
     if (TextCtrlToolRampAngle) TextCtrlToolRampAngle->GetValue().ToDouble(&rampAngle);
+    if (TextCtrlToolBossMargin) TextCtrlToolBossMargin->GetValue().ToDouble(&bossMargin);
+    if (TextCtrlToolOvercut) TextCtrlToolOvercut->GetValue().ToDouble(&overcut);
     if (TextCtrlMatTopHeight) TextCtrlMatTopHeight->GetValue().ToDouble(&topHeight);
     if (TextCtrlSafeZ) TextCtrlSafeZ->GetValue().ToDouble(&safeZ);
 
@@ -3227,6 +3433,7 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
     snprintf(buf, sizeof(buf), "( Feed Z: %.3f mm/min )\n", feedZ); out << buf;
     snprintf(buf, sizeof(buf), "( Stepdown: %.3f mm )\n", stepdown); out << buf;
     snprintf(buf, sizeof(buf), "( Stepover: %.3f %% )\n", stepover); out << buf;
+    snprintf(buf, sizeof(buf), "( Boss Margin: %.3f %% )\n", bossMargin); out << buf;
     snprintf(buf, sizeof(buf), "( Ramp Angle: %.3f deg )\n", rampAngle); out << buf;
     snprintf(buf, sizeof(buf), "( Material Top Height: %.3f mm )\n", topHeight); out << buf;
     snprintf(buf, sizeof(buf), "( Safe Z: %.3f mm )\n", safeZ); out << buf;
@@ -3256,66 +3463,45 @@ void BendiCAMFrame::GenerateGCode(const wxString& filePath)
     for (const auto& part : m_parts) {
         out << "( --- Part " << part.id << ": " << part.name << " --- )\n";
 
-        auto heightBands = computePartHeightBands(part.shapes, topHeight);
+        auto allShapePaths = computeAllPartShapePaths(m_dxfModel, part, diameter, overcut);
+        auto levels = computePartMachiningLevels(m_dxfModel, part);
 
-        for (const auto& band : heightBands) {
-            double zUpper = band.zUpper;
-            double zFloor = band.zFloor;
+        for (const auto& level : levels) {
+            auto machPaths = computeMachiningLevelPaths(m_dxfModel, part, level, allShapePaths);
+            auto passes = generateLevelMultiPassToolpaths(
+                m_dxfModel, part, machPaths, diameter, bossMargin, overcut, stepover,
+                stepdown, rampAngle, feedXY, feedZ, safeZ, topHeight);
 
-            snprintf(buf, sizeof(buf), "( Clear milling from Z = %.3f mm down to Z = %.3f mm )\n", zUpper, zFloor);
+            if (passes.empty()) continue;
+
+            snprintf(buf, sizeof(buf), "( Level %d: Depth = %.3f mm, %zu pass(es) )\n",
+                     level.levelIndex, machPaths.depth, passes.size());
             out << buf;
 
-            double heightDiff = zUpper - zFloor;
-            int numPasses = (int)std::ceil(heightDiff / stepdown);
-            if (numPasses < 1) numPasses = 1;
-
-            std::vector<double> passZLevels;
-            for (int k = 1; k <= numPasses; ++k) {
-                double pZ = zUpper - k * (heightDiff / numPasses);
-                passZLevels.push_back(pZ);
-            }
-
-            auto bandLoops = generateBandClearingLoops(m_dxfModel, part.shapes, zUpper, zFloor, topHeight, diameter, stepover);
-
-            for (int pIdx = 0; pIdx < numPasses; ++pIdx) {
-                double curZ = passZLevels[pIdx];
-                double prevZ = (pIdx == 0) ? zUpper : passZLevels[pIdx - 1];
-
-                snprintf(buf, sizeof(buf), "( Pass %d/%d at Z = %.3f mm )\n", pIdx + 1, numPasses, curZ);
+            for (size_t pIdx = 0; pIdx < passes.size(); ++pIdx) {
+                snprintf(buf, sizeof(buf), "( Level %d Pass %zu/%zu at Z = %.3f mm )\n",
+                         level.levelIndex, pIdx + 1, passes.size(), passes[pIdx].floorZ);
                 out << buf;
-
-                for (size_t loopIdx = 0; loopIdx < bandLoops.size(); ++loopIdx) {
-                    const auto& loop = bandLoops[loopIdx];
-                    bool isRamping = (loopIdx == 0);
-                    emitAnalyticalLoopGCode(out, loop, prevZ, curZ, feedZ, feedXY, retractZ, rampAngle, isRamping, currentToolPos, isRetracted);
-                }
+                emitConnectedToolpathGCode(out, passes[pIdx], safeZ, currentToolPos, isRetracted);
             }
         }
 
         auto cutoutPaths = generateOuterCutoutPaths(m_dxfModel, part.shapes, diameter);
         if (!cutoutPaths.empty()) {
             double targetProfileZ = 0.0;
-            snprintf(buf, sizeof(buf), "( Outer Profile Contour Milling around Part down to Z = %.3f mm )\n", targetProfileZ);
-            out << buf;
+            auto cutoutPasses = generateOuterCutoutMultiPassToolpaths(
+                cutoutPaths, diameter, stepdown, rampAngle, feedXY, feedZ, safeZ, topHeight, targetProfileZ);
 
-            int numCutoutPasses = (int)std::ceil(topHeight / stepdown);
-            if (numCutoutPasses < 1) numCutoutPasses = 1;
-
-            std::vector<double> cutoutZLevels;
-            for (int k = 1; k <= numCutoutPasses; ++k) {
-                double pZ = topHeight - k * (topHeight / numCutoutPasses);
-                cutoutZLevels.push_back(pZ);
-            }
-
-            for (int pIdx = 0; pIdx < numCutoutPasses; ++pIdx) {
-                double curZ = cutoutZLevels[pIdx];
-                double prevZ = (pIdx == 0) ? topHeight : cutoutZLevels[pIdx - 1];
-
-                snprintf(buf, sizeof(buf), "( Profile Pass %d/%d at Z = %.3f mm )\n", pIdx + 1, numCutoutPasses, curZ);
+            if (!cutoutPasses.empty()) {
+                snprintf(buf, sizeof(buf), "( Outer Profile Contour Milling around Part down to Z = %.3f mm, %zu pass(es) )\n",
+                         targetProfileZ, cutoutPasses.size());
                 out << buf;
 
-                for (const auto& contourPath : cutoutPaths) {
-                    emitAnalyticalLoopGCode(out, contourPath, prevZ, curZ, feedZ, feedXY, retractZ, rampAngle, true, currentToolPos, isRetracted);
+                for (size_t pIdx = 0; pIdx < cutoutPasses.size(); ++pIdx) {
+                    snprintf(buf, sizeof(buf), "( Profile Pass %zu/%zu at Z = %.3f mm )\n",
+                             pIdx + 1, cutoutPasses.size(), cutoutPasses[pIdx].floorZ);
+                    out << buf;
+                    emitConnectedToolpathGCode(out, cutoutPasses[pIdx], safeZ, currentToolPos, isRetracted);
                 }
             }
         }

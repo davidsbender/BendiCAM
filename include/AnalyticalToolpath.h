@@ -28,11 +28,6 @@ struct HierarchyValidationResult {
     std::vector<std::string> warnings;
 };
 
-struct HeightBand {
-    double zUpper;
-    double zFloor;
-};
-
 enum class PrimitiveType {
     LINE,
     ARC
@@ -212,8 +207,6 @@ std::vector<AnalyticalPath> generatePocketRings(const AnalyticalPath& outerBound
 
 // G-Code Export & Multi-Feature Domain Processing
 HierarchyValidationResult validatePartHierarchy(const DxfModel& model, const std::vector<CamShape>& shapes, double topHeight);
-std::vector<HeightBand> computePartHeightBands(const std::vector<CamShape>& shapes, double topHeight);
-std::vector<AnalyticalPath> generateBandClearingLoops(const DxfModel& model, const std::vector<CamShape>& shapes, double zUpper, double zFloor, double topHeight, double toolDiameter, double stepoverPercent);
 std::vector<AnalyticalPath> generateOuterCutoutPaths(const DxfModel& model, const std::vector<CamShape>& shapes, double toolDiameter);
 
 std::vector<AnalyticalPath> getShapeAnalyticalPaths(const DxfModel& model, const CamShape& shape);
@@ -280,10 +273,5 @@ MachiningLevelPaths computeMachiningLevelPaths(
     const CamPart& part,
     const MachiningLevel& level,
     const std::vector<ShapePaths>& allShapePaths);
-
-void emitAnalyticalLoopGCode(std::ofstream& out, const AnalyticalPath& path,
-                            double prevZ, double curZ, double feedZ, double feedXY, double retractZ,
-                            double rampAngleDeg, bool isRamping, DxfPoint& currentToolPos, bool& isRetracted);
-void emitPrimitiveGCode(std::ofstream& out, const PathPrimitive& prim, double z, double feed);
 
 #endif // ANALYTICALTOOLPATH_H
