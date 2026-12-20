@@ -45,9 +45,15 @@
 Built using **Code::Blocks** or **MinGW** with **wxWidgets 3.x**.
 
 ### Option A: Code::Blocks IDE
-1. Open `BendiCAM.cbp` in Code::Blocks.
-2. Select the `Release` target.
-3. Click **Build and Run** (`Ctrl+F9`).
+1. Download the precompiled wxWidgets 3.3.1 package:
+   - [wxWidgets-3.3.1-mingw-release.7z](https://github.com/davidsbender/BendiCAM/releases/download/build-deps/wxWidgets-3.3.1-mingw-release.7z) from the [Build Dependencies Release](https://github.com/davidsbender/BendiCAM/releases/tag/build-deps).
+   - Extract it (e.g. to `C:\wxWidgets-3.3.1`).
+2. In Code::Blocks, set the global variable:
+   - Navigate to **Settings** → **Global variables...**
+   - Select variable **`wx`** and set `base` to `C:\wxWidgets-3.3.1` (or your chosen extract directory).
+3. Open `BendiCAM.cbp` in Code::Blocks.
+4. Select the `Release` target.
+5. Click **Build and Run** (`Ctrl+F9`).
 
 ### Option B: Command Line (MinGW Make)
 Run `mingw32-make` with `Makefile.win`:

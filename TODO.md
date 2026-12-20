@@ -40,6 +40,7 @@
 
 ### 4. Build & Developer Ergonomics
 
-#### Precompiled wxWidgets & CI Build Support
-- Investigate standalone/precompiled wxWidgets library configurations for MinGW / Code::Blocks.
-- Add GitHub Actions CI workflow to build and test executables across commits automatically without requiring local manual builds.
+#### Precompiled wxWidgets Package (Completed)
+- **Status:** Done. Release archive available at [Build Dependencies & Libraries](https://github.com/davidsbender/BendiCAM/releases/tag/build-deps).
+- Contains static libraries (`*.a`), interface headers (`include/wx`), and `mswu` setup headers for MinGW GCC without requiring wxWidgets source compilation.
+
