@@ -1510,11 +1510,7 @@ void BendiCAMFrame::UpdatePartButtonStates()
             TextCtrlDepth->ChangeValue(wxString::Format(wxT("%.1f"), d));
         } else if (hasShape) {
             TextCtrlDepth->Enable(true);
-            if (TextCtrlDepth->GetValue().empty() || TextCtrlDepth->GetValue() == _("-")) {
-                TextCtrlDepth->ChangeValue(wxT("5.0"));
-            }
         } else {
-            TextCtrlDepth->ChangeValue(_("-"));
             TextCtrlDepth->Enable(false);
         }
     }
