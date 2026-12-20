@@ -2,18 +2,7 @@
 
 ## High Priority
 
-### 1. Floor Area "Outline Clearing" Toolpath
-- **Concept:** Generate an outline/perimeter clearing pass along the floor boundary (`allowedEnvelope` / floor margins) prior to or in combination with floor raster infill.
-- **Benefits:**
-  - Pre-clears the perimeter boundary, allowing raster passes to enter and exit into pre-cleared space.
-  - Reduces cutting load, tool deflection, and micro-cusps along pocket boundaries.
-  - Increases overall floor clearing efficiency by minimizing fragmented turnaround infill moves.
-
----
-
-## Lower Priority
-
-### 2. Wall Contouring Quality & Finish
+### 1. Wall Contouring Quality & Finish
 
 #### Tangential Lead-In and Lead-Out Arcs for Boss / Wall Contours
 - **Problem:** Currently, boss perimeter passes plunge and retract directly on the finished part wall, which can cause cutter deflection notches and surface dwell marks.
@@ -26,6 +15,13 @@
 - **Benefits:** Accurate vertical walls and superior surface finish.
 
 ---
+
+## Lower Priority
+
+### 2. Floor Area "Outline Clearing" Toolpath (Deprioritized)
+- **Status:** Deprioritized due to high geometric risk and topological complexity in narrow channels and island bottlenecks.
+- **Detailed Plan & Risk Analysis:** See [`FLOOR_OUTLINE_CLEARING_PLAN.md`](FLOOR_OUTLINE_CLEARING_PLAN.md).
+- **Summary:** Investigates running perimeter outline passes along floor boundaries prior to zig-zag infill. Documented with full architectural risk analysis covering infill domain shrinkage, narrow-channel collisions, and redundancy against existing boss perimeter milling.
 
 ### 3. Machining & Motion Settings
 
