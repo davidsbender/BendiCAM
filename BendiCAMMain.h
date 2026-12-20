@@ -210,6 +210,10 @@ class BendiCAMFrame: public wxFrame
         wxStaticText* StaticTextToolBossMargin = nullptr;
         wxTextCtrl* TextCtrlToolBossMargin = nullptr;
 
+        // Part Definition Actions
+        wxButton* ButtonMoveShape = nullptr;
+        wxButton* ButtonDeletePartOrShape = nullptr;
+
         // Stepdown Pass Controls
         wxStaticBox* StaticBoxStepdown = nullptr;
         wxSlider* SliderStepdownPass = nullptr;
@@ -272,6 +276,13 @@ class BendiCAMFrame: public wxFrame
         void RebuildPartsMachiningTree();
         void SyncPartDefTreeSelection();
         void SyncMachiningTreeSelection();
+        void OnButtonMoveShapeClick(wxCommandEvent& event);
+        void OnButtonDeletePartOrShapeClick(wxCommandEvent& event);
+        void OnTreeCtrlPartsItemRightClick(wxTreeEvent& event);
+        void DeleteSelectedShape();
+        void DeleteSelectedPart();
+        void MoveSelectedShape(int targetPartIndex);
+        void ChangeSelectedShapeDepth();
         void getMinMaxDepth(double& minDepth, double& maxDepth) const;
         wxColour getDepthColor(double depth, double minDepth, double maxDepth) const;
         std::vector<std::vector<DxfPoint>> getShapeClosedPaths(const CamShape& shape) const;

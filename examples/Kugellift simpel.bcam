@@ -7,16 +7,21 @@
   },
   "tool": {
     "diameter": 2,
-    "rpm": 12000,
+    "rpm": 25000,
     "feedXY": 500,
     "feedZ": 250,
     "stepdown": 1,
     "stepover": 70,
-    "rampAngle": 20
+    "rampAngle": 90,
+    "bossMargin": 20
   },
   "material": {
     "topHeight": 10,
     "safeZ": 10
+  },
+  "origin": {
+    "x": 350,
+    "y": 28
   },
   "layers": [
     {
@@ -71,7 +76,33 @@
   "parts": [
     {
       "id": 1,
-      "name": "Part 1 (5 shape(s))",
+      "name": "Part 1 (4 shape(s))",
+      "shapes": [
+        {
+          "shapeId": 1,
+          "depth": 4,
+          "entityIndices": [236]
+        },
+        {
+          "shapeId": 2,
+          "depth": 6,
+          "entityIndices": [235]
+        },
+        {
+          "shapeId": 3,
+          "depth": 8,
+          "entityIndices": [234]
+        },
+        {
+          "shapeId": 4,
+          "depth": 10,
+          "entityIndices": [233]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Part 2 (5 shape(s))",
       "shapes": [
         {
           "shapeId": 1,

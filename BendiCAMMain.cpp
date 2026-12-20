@@ -9,6 +9,8 @@
 
 #include "BendiCAMMain.h"
 #include <wx/msgdlg.h>
+#include <wx/choicdlg.h>
+#include <wx/textdlg.h>
 
 //(*InternalHeaders(BendiCAMFrame)
 #include <wx/intl.h>
@@ -265,7 +267,7 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     StaticBoxParts = new wxStaticBox(this, ID_STATICBOX4, _("Parts"), wxPoint(680,195), wxSize(223,195), 0, _T("ID_STATICBOX4"));
     TreeCtrlParts = new wxTreeCtrl(this, ID_TREECTRL1, wxPoint(692,212), wxSize(199,48), wxTR_HAS_BUTTONS|wxTR_LINES_AT_ROOT|wxTR_HIDE_ROOT|wxTR_SINGLE, wxDefaultValidator, _T("ID_TREECTRL1"));
     StaticTextDepth = new wxStaticText(this, ID_STATICTEXT1, _("Depth (mm):"), wxPoint(692,266), wxDefaultSize, 0, _T("ID_STATICTEXT1"));
-    TextCtrlDepth = new wxTextCtrl(this, ID_TEXTCTRL2, _T("5.0"), wxPoint(768,264), wxSize(123,22), 0, wxDefaultValidator, _T("ID_TEXTCTRL2"));
+    TextCtrlDepth = new wxTextCtrl(this, ID_TEXTCTRL2, _T("5.0"), wxPoint(768,264), wxSize(123,22), wxTE_PROCESS_ENTER, wxDefaultValidator, _T("ID_TEXTCTRL2"));
     ButtonCreatePart = new wxButton(this, ID_BUTTON1, _("Create part"), wxPoint(692,290), wxSize(96,24), 0, wxDefaultValidator, _T("ID_BUTTON1"));
     ButtonAddToPart = new wxButton(this, ID_BUTTON2, _("Add to part"), wxPoint(795,290), wxSize(96,24), 0, wxDefaultValidator, _T("ID_BUTTON2"));
     CheckBoxClosePolylines = new wxCheckBox(this, ID_CHECKBOX1, _("Close Matching Endpoints"), wxPoint(692,318), wxSize(205,34), 0, wxDefaultValidator, _T("ID_CHECKBOX1"));
@@ -483,8 +485,38 @@ BendiCAMFrame::BendiCAMFrame(wxWindow* parent,wxWindowID id)
     TreeCtrlParts->Reparent(TabPartDef);
     StaticTextDepth->Reparent(TabPartDef);
     TextCtrlDepth->Reparent(TabPartDef);
+    TextCtrlDepth->Bind(wxEVT_TEXT_ENTER, &BendiCAMFrame::OnTextCtrlDepthChange, this);
+    TextCtrlDepth->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& ev) {
+        wxCommandEvent dummy;
+        OnTextCtrlDepthChange(dummy);
+        ev.Skip();
+    });
     ButtonCreatePart->Reparent(TabPartDef);
     ButtonAddToPart->Reparent(TabPartDef);
+
+    ButtonMoveShape = new wxButton(TabPartDef, wxID_ANY, _("Move shape..."));
+    ButtonDeletePartOrShape = new wxButton(TabPartDef, wxID_ANY, _("Delete"));
+    ButtonMoveShape->Bind(wxEVT_BUTTON, &BendiCAMFrame::OnButtonMoveShapeClick, this);
+    ButtonDeletePartOrShape->Bind(wxEVT_BUTTON, &BendiCAMFrame::OnButtonDeletePartOrShapeClick, this);
+
+    TreeCtrlParts->Bind(wxEVT_TREE_ITEM_RIGHT_CLICK, &BendiCAMFrame::OnTreeCtrlPartsItemRightClick, this);
+    TreeCtrlParts->Bind(wxEVT_TREE_KEY_DOWN, [this](wxTreeEvent& ev) {
+        if (ev.GetKeyEvent().GetKeyCode() == WXK_DELETE || ev.GetKeyEvent().GetKeyCode() == WXK_NUMPAD_DELETE) {
+            wxCommandEvent dummy;
+            OnButtonDeletePartOrShapeClick(dummy);
+        } else {
+            ev.Skip();
+        }
+    });
+    TreeCtrlParts->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& ev) {
+        if (ev.GetKeyCode() == WXK_DELETE || ev.GetKeyCode() == WXK_NUMPAD_DELETE) {
+            wxCommandEvent dummy;
+            OnButtonDeletePartOrShapeClick(dummy);
+        } else {
+            ev.Skip();
+        }
+    });
+
     CheckBoxClosePolylines->Reparent(TabPartDef);
     StaticTextConnTol->Reparent(TabPartDef);
     TextCtrlConnTolerance->Reparent(TabPartDef);
@@ -695,7 +727,7 @@ void BendiCAMFrame::LayoutPartDefTab()
     }
 
     int partsY = layersH + 6;
-    int partsH = std::max(155, th - partsY - 4);
+    int partsH = std::max(185, th - partsY - 4);
     if (StaticBoxParts) {
         StaticBoxParts->SetSize(4, partsY, tw - 8, partsH);
         StaticBoxParts->Lower();
@@ -709,12 +741,16 @@ void BendiCAMFrame::LayoutPartDefTab()
         int rowCheckY = rowConnTolY - 24;
         if (CheckBoxClosePolylines) CheckBoxClosePolylines->SetSize(14, rowCheckY, boxW - 20, 22);
 
-        int rowBtnY = rowCheckY - 26;
         int btnW = (boxW - 20 - 8) / 2;
-        if (ButtonCreatePart) ButtonCreatePart->SetSize(14, rowBtnY, btnW, 24);
-        if (ButtonAddToPart) ButtonAddToPart->SetSize(14 + btnW + 8, rowBtnY, btnW, 24);
+        int rowBtn2Y = rowCheckY - 26;
+        if (ButtonMoveShape) ButtonMoveShape->SetSize(14, rowBtn2Y, btnW, 24);
+        if (ButtonDeletePartOrShape) ButtonDeletePartOrShape->SetSize(14 + btnW + 8, rowBtn2Y, btnW, 24);
 
-        int rowDepthY = rowBtnY - 24;
+        int rowBtn1Y = rowBtn2Y - 26;
+        if (ButtonCreatePart) ButtonCreatePart->SetSize(14, rowBtn1Y, btnW, 24);
+        if (ButtonAddToPart) ButtonAddToPart->SetSize(14 + btnW + 8, rowBtn1Y, btnW, 24);
+
+        int rowDepthY = rowBtn1Y - 24;
         if (StaticTextDepth) StaticTextDepth->SetSize(14, rowDepthY + 2, 70, 20);
         if (TextCtrlDepth) TextCtrlDepth->SetSize(86, rowDepthY, 4 + boxW - 86 - 10, 22);
 
@@ -1384,16 +1420,6 @@ void BendiCAMFrame::OnTreeCtrlPartsSelChanged(wxTreeEvent& event)
         if (data) {
             m_selectedPartIndex = data->partIndex;
             m_selectedShapeInPartIndex = data->shapeIndex;
-
-            if (m_selectedPartIndex >= 0 && m_selectedPartIndex < (int)m_parts.size()) {
-                if (m_selectedShapeInPartIndex >= 0 && m_selectedShapeInPartIndex < (int)m_parts[m_selectedPartIndex].shapes.size()) {
-                    double d = m_parts[m_selectedPartIndex].shapes[m_selectedShapeInPartIndex].depth;
-                    TextCtrlDepth->ChangeValue(wxString::Format(_("%.1f"), d));
-                } else if (!m_parts[m_selectedPartIndex].shapes.empty()) {
-                    double d = m_parts[m_selectedPartIndex].shapes[0].depth;
-                    TextCtrlDepth->ChangeValue(wxString::Format(_("%.1f"), d));
-                }
-            }
         } else {
             m_selectedPartIndex = -1;
             m_selectedShapeInPartIndex = -1;
@@ -1413,23 +1439,40 @@ void BendiCAMFrame::OnTextCtrlDepthChange(wxCommandEvent& event)
     if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
         return;
 
+    if (m_selectedShapeInPartIndex < 0 || m_selectedShapeInPartIndex >= (int)m_parts[m_selectedPartIndex].shapes.size())
+        return;
+
+    auto& shape = m_parts[m_selectedPartIndex].shapes[m_selectedShapeInPartIndex];
     wxString depthStr = TextCtrlDepth->GetValue();
-    double newDepth = 5.0;
-    if (!depthStr.ToDouble(&newDepth)) return;
+    if (depthStr == _("-")) return;
 
-    if (m_selectedShapeInPartIndex >= 0 && m_selectedShapeInPartIndex < (int)m_parts[m_selectedPartIndex].shapes.size()) {
-        m_parts[m_selectedPartIndex].shapes[m_selectedShapeInPartIndex].depth = newDepth;
-
-        wxTreeItemId selectedItem = TreeCtrlParts->GetSelection();
-        if (selectedItem.IsOk()) {
-            wxString shapeLabel = wxString::Format(_("Shape %d (Depth: %.1f mm)"), m_selectedShapeInPartIndex + 1, newDepth);
-            TreeCtrlParts->SetItemText(selectedItem, shapeLabel);
-        }
-        RebuildPartsMachiningTree();
-        PanelDrawing->Refresh();
-        Panel3D->Refresh();
-        MarkDirty();
+    double newDepth = 0.0;
+    if (!depthStr.ToDouble(&newDepth) || newDepth <= 0.0) {
+        TextCtrlDepth->ChangeValue(wxString::Format(wxT("%.1f"), shape.depth));
+        TextCtrlStatus->AppendText(_("Invalid depth. Please enter a positive number.\n"));
+        return;
     }
+
+    if (std::abs(shape.depth - newDepth) < 1e-4) {
+        return;
+    }
+
+    shape.depth = newDepth;
+
+    wxTreeItemId selectedItem = TreeCtrlParts->GetSelection();
+    if (selectedItem.IsOk()) {
+        wxString shapeLabel = wxString::Format(_("Shape %d (Depth: %.1f mm)"), m_selectedShapeInPartIndex + 1, newDepth);
+        TreeCtrlParts->SetItemText(selectedItem, shapeLabel);
+    }
+
+    RebuildPartsMachiningTree();
+    PanelDrawing->Refresh();
+    Panel3D->Refresh();
+    MarkDirty();
+
+    TextCtrlStatus->AppendText(wxString::Format(
+        _("Updated Shape %d (Part %d) depth to %.1f mm\n"),
+        m_selectedShapeInPartIndex + 1, m_parts[m_selectedPartIndex].id, newDepth));
 }
 
 void BendiCAMFrame::OnCheckBoxClosePolylinesClick(wxCommandEvent& event)
@@ -1443,9 +1486,38 @@ void BendiCAMFrame::UpdatePartButtonStates()
 {
     bool hasShape = !m_selectedIndices.empty();
     bool hasPart = (m_selectedPartIndex >= 0 && m_selectedPartIndex < (int)m_parts.size());
+    bool hasSelectedShape = hasPart && (m_selectedShapeInPartIndex >= 0 && m_selectedShapeInPartIndex < (int)m_parts[m_selectedPartIndex].shapes.size());
 
-    ButtonCreatePart->Enable(hasShape && !hasPart);
-    ButtonAddToPart->Enable(hasShape && hasPart);
+    if (ButtonCreatePart) ButtonCreatePart->Enable(hasShape && !hasPart);
+    if (ButtonAddToPart) ButtonAddToPart->Enable(hasShape && hasPart);
+
+    if (ButtonMoveShape) ButtonMoveShape->Enable(hasSelectedShape);
+    if (ButtonDeletePartOrShape) {
+        ButtonDeletePartOrShape->Enable(hasPart || hasSelectedShape);
+        if (hasSelectedShape) {
+            ButtonDeletePartOrShape->SetLabel(_("Delete Shape"));
+        } else if (hasPart) {
+            ButtonDeletePartOrShape->SetLabel(_("Delete Part"));
+        } else {
+            ButtonDeletePartOrShape->SetLabel(_("Delete"));
+        }
+    }
+
+    if (TextCtrlDepth) {
+        if (hasSelectedShape) {
+            TextCtrlDepth->Enable(true);
+            double d = m_parts[m_selectedPartIndex].shapes[m_selectedShapeInPartIndex].depth;
+            TextCtrlDepth->ChangeValue(wxString::Format(wxT("%.1f"), d));
+        } else if (hasShape) {
+            TextCtrlDepth->Enable(true);
+            if (TextCtrlDepth->GetValue().empty() || TextCtrlDepth->GetValue() == _("-")) {
+                TextCtrlDepth->ChangeValue(wxT("5.0"));
+            }
+        } else {
+            TextCtrlDepth->ChangeValue(_("-"));
+            TextCtrlDepth->Enable(false);
+        }
+    }
 }
 
 void BendiCAMFrame::OnButtonCreatePartClick(wxCommandEvent& event)
@@ -1510,6 +1582,297 @@ void BendiCAMFrame::OnButtonAddToPartClick(wxCommandEvent& event)
 
     TextCtrlStatus->AppendText(wxString::Format(_("Added Shape %d (Depth %.1f mm, %zu element(s)) to Part %d\n"),
                                                shape.shapeId, depthVal, shape.entityIndices.size(), part.id));
+    PanelDrawing->Refresh();
+    Panel3D->Refresh();
+    MarkDirty();
+}
+
+void BendiCAMFrame::OnButtonMoveShapeClick(wxCommandEvent& event)
+{
+    if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
+        return;
+
+    if (m_selectedShapeInPartIndex < 0 ||
+        m_selectedShapeInPartIndex >= (int)m_parts[m_selectedPartIndex].shapes.size())
+        return;
+
+    wxArrayString choices;
+    std::vector<int> targetPartIndices;
+
+    choices.Add(_("[+ Create New Part]"));
+    targetPartIndices.push_back(-1);
+
+    for (int i = 0; i < (int)m_parts.size(); ++i) {
+        if (i == m_selectedPartIndex) continue;
+        choices.Add(wxString::Format(_("Part %d: %s"), m_parts[i].id, wxString::FromUTF8(m_parts[i].name.c_str())));
+        targetPartIndices.push_back(i);
+    }
+
+    wxSingleChoiceDialog dlg(this,
+        wxString::Format(_("Move Shape %d from Part %d to:"),
+                         m_selectedShapeInPartIndex + 1, m_parts[m_selectedPartIndex].id),
+        _("Move Shape"), choices);
+
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    int sel = dlg.GetSelection();
+    if (sel < 0 || sel >= (int)targetPartIndices.size()) return;
+
+    MoveSelectedShape(targetPartIndices[sel]);
+}
+
+void BendiCAMFrame::OnButtonDeletePartOrShapeClick(wxCommandEvent& event)
+{
+    if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
+        return;
+
+    if (m_selectedShapeInPartIndex >= 0 &&
+        m_selectedShapeInPartIndex < (int)m_parts[m_selectedPartIndex].shapes.size()) {
+        DeleteSelectedShape();
+    } else {
+        DeleteSelectedPart();
+    }
+}
+
+void BendiCAMFrame::OnTreeCtrlPartsItemRightClick(wxTreeEvent& event)
+{
+    wxTreeItemId item = event.GetItem();
+    if (!item.IsOk()) return;
+
+    TreeCtrlParts->SelectItem(item);
+
+    PartTreeItemData* data = (PartTreeItemData*)TreeCtrlParts->GetItemData(item);
+    if (!data) return;
+
+    m_selectedPartIndex = data->partIndex;
+    m_selectedShapeInPartIndex = data->shapeIndex;
+    UpdatePartButtonStates();
+    PanelDrawing->Refresh();
+    Panel3D->Refresh();
+
+    wxMenu menu;
+    if (data->shapeIndex >= 0) {
+        wxMenuItem* depthItem = menu.Append(wxID_ANY, _("Change Depth..."));
+        wxMenuItem* moveItem = menu.Append(wxID_ANY, _("Move Shape to Part..."));
+        wxMenuItem* delItem = menu.Append(wxID_ANY, _("Delete Shape\tDel"));
+        menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+            ChangeSelectedShapeDepth();
+        }, depthItem->GetId());
+        menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+            wxCommandEvent dummy;
+            OnButtonMoveShapeClick(dummy);
+        }, moveItem->GetId());
+        menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+            DeleteSelectedShape();
+        }, delItem->GetId());
+    } else if (data->partIndex >= 0) {
+        wxMenuItem* delItem = menu.Append(wxID_ANY, _("Delete Part\tDel"));
+        menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+            DeleteSelectedPart();
+        }, delItem->GetId());
+    }
+
+    if (menu.GetMenuItemCount() > 0) {
+        PopupMenu(&menu);
+    }
+}
+
+void BendiCAMFrame::ChangeSelectedShapeDepth()
+{
+    if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
+        return;
+
+    auto& part = m_parts[m_selectedPartIndex];
+    if (m_selectedShapeInPartIndex < 0 || m_selectedShapeInPartIndex >= (int)part.shapes.size())
+        return;
+
+    auto& shape = part.shapes[m_selectedShapeInPartIndex];
+    wxString currentVal = wxString::Format(wxT("%.1f"), shape.depth);
+    wxTextEntryDialog dlg(this,
+        wxString::Format(_("Enter new depth for Shape %d (Part %d) in mm:"),
+                         m_selectedShapeInPartIndex + 1, part.id),
+        _("Change Shape Depth"), currentVal);
+
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    double newDepth = 0.0;
+    if (!dlg.GetValue().ToDouble(&newDepth) || newDepth <= 0.0) {
+        wxMessageBox(_("Please enter a valid positive depth in mm."), _("Invalid Depth"), wxOK | wxICON_WARNING, this);
+        return;
+    }
+
+    shape.depth = newDepth;
+    TextCtrlDepth->ChangeValue(wxString::Format(wxT("%.1f"), newDepth));
+
+    wxTreeItemId selectedItem = TreeCtrlParts->GetSelection();
+    if (selectedItem.IsOk()) {
+        wxString shapeLabel = wxString::Format(_("Shape %d (Depth: %.1f mm)"), m_selectedShapeInPartIndex + 1, newDepth);
+        TreeCtrlParts->SetItemText(selectedItem, shapeLabel);
+    }
+
+    RebuildPartsMachiningTree();
+    PanelDrawing->Refresh();
+    Panel3D->Refresh();
+    MarkDirty();
+
+    TextCtrlStatus->AppendText(wxString::Format(
+        _("Updated Shape %d (Part %d) depth to %.1f mm\n"),
+        m_selectedShapeInPartIndex + 1, part.id, newDepth));
+}
+
+void BendiCAMFrame::DeleteSelectedShape()
+{
+    if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
+        return;
+
+    auto& part = m_parts[m_selectedPartIndex];
+    if (m_selectedShapeInPartIndex < 0 || m_selectedShapeInPartIndex >= (int)part.shapes.size())
+        return;
+
+    int shapeNum = m_selectedShapeInPartIndex + 1;
+    int partId = part.id;
+
+    if (part.shapes.size() <= 1) {
+        wxString msg = wxString::Format(
+            _("Shape %d is the only shape in Part %d.\nDeleting it will also delete Part %d. Continue?"),
+            shapeNum, partId, partId);
+        int res = wxMessageBox(msg, _("Confirm Delete"), wxYES_NO | wxICON_QUESTION, this);
+        if (res != wxYES) return;
+
+        m_parts.erase(m_parts.begin() + m_selectedPartIndex);
+        m_selectedPartIndex = -1;
+        m_selectedShapeInPartIndex = -1;
+        TextCtrlStatus->AppendText(wxString::Format(_("Deleted Part %d (empty after deleting Shape %d)\n"), partId, shapeNum));
+    } else {
+        part.shapes.erase(part.shapes.begin() + m_selectedShapeInPartIndex);
+        for (size_t s = 0; s < part.shapes.size(); ++s) {
+            part.shapes[s].shapeId = (int)s + 1;
+        }
+        part.name = wxString::Format(_("Part %d (%zu shape(s))"), part.id, part.shapes.size()).ToStdString();
+        m_selectedShapeInPartIndex = -1;
+        TextCtrlStatus->AppendText(wxString::Format(_("Deleted Shape %d from Part %d\n"), shapeNum, partId));
+    }
+
+    RebuildPartsTree();
+    SyncPartDefTreeSelection();
+    UpdatePartButtonStates();
+    PanelDrawing->Refresh();
+    Panel3D->Refresh();
+    MarkDirty();
+}
+
+void BendiCAMFrame::DeleteSelectedPart()
+{
+    if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
+        return;
+
+    const auto& part = m_parts[m_selectedPartIndex];
+    int partId = part.id;
+    size_t numShapes = part.shapes.size();
+
+    wxString msg = wxString::Format(
+        _("Are you sure you want to delete Part %d and all its %zu shape(s)?"),
+        partId, numShapes);
+    int res = wxMessageBox(msg, _("Confirm Delete"), wxYES_NO | wxICON_QUESTION, this);
+    if (res != wxYES) return;
+
+    m_parts.erase(m_parts.begin() + m_selectedPartIndex);
+    m_selectedPartIndex = -1;
+    m_selectedShapeInPartIndex = -1;
+
+    TextCtrlStatus->AppendText(wxString::Format(_("Deleted Part %d (%zu shape(s))\n"), partId, numShapes));
+
+    RebuildPartsTree();
+    SyncPartDefTreeSelection();
+    UpdatePartButtonStates();
+    PanelDrawing->Refresh();
+    Panel3D->Refresh();
+    MarkDirty();
+}
+
+void BendiCAMFrame::MoveSelectedShape(int targetPartIndex)
+{
+    if (m_selectedPartIndex < 0 || m_selectedPartIndex >= (int)m_parts.size())
+        return;
+
+    CamPart& srcPart = m_parts[m_selectedPartIndex];
+    if (m_selectedShapeInPartIndex < 0 || m_selectedShapeInPartIndex >= (int)srcPart.shapes.size())
+        return;
+
+    CamShape movingShape = srcPart.shapes[m_selectedShapeInPartIndex];
+    int srcPartId = srcPart.id;
+    int shapeNum = m_selectedShapeInPartIndex + 1;
+    bool srcPartWillBeEmpty = (srcPart.shapes.size() <= 1);
+
+    int newPartIdx = -1;
+    int newShapeIdx = -1;
+
+    if (targetPartIndex == -1) {
+        // Move to new part
+        CamPart newPart;
+        newPart.id = m_nextPartId++;
+        movingShape.shapeId = 1;
+        newPart.shapes.push_back(movingShape);
+        newPart.name = wxString::Format(_("Part %d (1 shape(s))"), newPart.id).ToStdString();
+
+        if (srcPartWillBeEmpty) {
+            m_parts.erase(m_parts.begin() + m_selectedPartIndex);
+            m_parts.push_back(newPart);
+            newPartIdx = (int)m_parts.size() - 1;
+            newShapeIdx = 0;
+            TextCtrlStatus->AppendText(wxString::Format(
+                _("Moved Shape %d from Part %d into new Part %d (Part %d removed as empty)\n"),
+                shapeNum, srcPartId, newPart.id, srcPartId));
+        } else {
+            srcPart.shapes.erase(srcPart.shapes.begin() + m_selectedShapeInPartIndex);
+            for (size_t s = 0; s < srcPart.shapes.size(); ++s) {
+                srcPart.shapes[s].shapeId = (int)s + 1;
+            }
+            srcPart.name = wxString::Format(_("Part %d (%zu shape(s))"), srcPart.id, srcPart.shapes.size()).ToStdString();
+            m_parts.push_back(newPart);
+            newPartIdx = (int)m_parts.size() - 1;
+            newShapeIdx = 0;
+            TextCtrlStatus->AppendText(wxString::Format(
+                _("Moved Shape %d from Part %d into new Part %d\n"),
+                shapeNum, srcPartId, newPart.id));
+        }
+    } else {
+        int targetPartId = m_parts[targetPartIndex].id;
+        movingShape.shapeId = (int)m_parts[targetPartIndex].shapes.size() + 1;
+        m_parts[targetPartIndex].shapes.push_back(movingShape);
+        m_parts[targetPartIndex].name = wxString::Format(_("Part %d (%zu shape(s))"),
+            targetPartId, m_parts[targetPartIndex].shapes.size()).ToStdString();
+        newShapeIdx = (int)m_parts[targetPartIndex].shapes.size() - 1;
+
+        if (srcPartWillBeEmpty) {
+            int erasedIdx = m_selectedPartIndex;
+            m_parts.erase(m_parts.begin() + erasedIdx);
+            if (targetPartIndex > erasedIdx) {
+                targetPartIndex--;
+            }
+            newPartIdx = targetPartIndex;
+            TextCtrlStatus->AppendText(wxString::Format(
+                _("Moved Shape %d from Part %d to Part %d (Part %d removed as empty)\n"),
+                shapeNum, srcPartId, targetPartId, srcPartId));
+        } else {
+            srcPart.shapes.erase(srcPart.shapes.begin() + m_selectedShapeInPartIndex);
+            for (size_t s = 0; s < srcPart.shapes.size(); ++s) {
+                srcPart.shapes[s].shapeId = (int)s + 1;
+            }
+            srcPart.name = wxString::Format(_("Part %d (%zu shape(s))"), srcPart.id, srcPart.shapes.size()).ToStdString();
+            newPartIdx = targetPartIndex;
+            TextCtrlStatus->AppendText(wxString::Format(
+                _("Moved Shape %d from Part %d to Part %d\n"),
+                shapeNum, srcPartId, targetPartId));
+        }
+    }
+
+    m_selectedPartIndex = newPartIdx;
+    m_selectedShapeInPartIndex = newShapeIdx;
+
+    RebuildPartsTree();
+    SyncPartDefTreeSelection();
+    UpdatePartButtonStates();
     PanelDrawing->Refresh();
     Panel3D->Refresh();
     MarkDirty();
